@@ -242,10 +242,10 @@ func TestPatrolFlow(t *testing.T) {
 	if len(patrol.Records) != len(patrolPoints) {
 		t.Fatalf("台账记录数应为 3，实际 %d", len(patrol.Records))
 	}
-	wantOrder := []string{"消防通道（东区）", "设备间（北区）", "停车场出入口"}
+	wantOrder := []string{"学生公寓区", "嘉禾食堂", "行健运动场"}
 	for i, want := range wantOrder {
 		if patrol.Points[i].Name != want {
-			t.Fatalf("巡检顺序应为消防通道→设备间→停车场，实际: %+v", patrol.Points)
+			t.Fatalf("巡检顺序应为学生公寓区→嘉禾食堂→行健运动场，实际: %+v", patrol.Points)
 		}
 		if patrol.Points[i].Status != "已记录" || patrol.Points[i].Recorded != "正常" {
 			t.Fatalf("点位 %s 未正确记录: %+v", want, patrol.Points[i])
@@ -418,14 +418,14 @@ func TestOrderClosedLoop(t *testing.T) {
 
 	// 到达第二个点位正常记录，随后机器人应改道前往复检。
 	stepUntilPhase(t, "待记录")
-	if patrol.Points[1].Name != "设备间（北区）" {
-		t.Fatalf("应先按原计划到达设备间: %+v", patrol.Points[1])
+	if patrol.Points[1].Name != "嘉禾食堂" {
+		t.Fatalf("应先按原计划到达嘉禾食堂: %+v", patrol.Points[1])
 	}
 	if w := postRecord("正常"); w.Code != http.StatusOK {
 		t.Fatalf("记录正常应成功，实际 %d", w.Code)
 	}
 	stepUntilPhase(t, "待复检")
-	if patrol.Message == "" || !strings.Contains(patrol.Message, "消防通道") {
+	if patrol.Message == "" || !strings.Contains(patrol.Message, "学生公寓区") {
 		t.Fatalf("复检到达提示应指向异常点位，实际: %s", patrol.Message)
 	}
 
@@ -437,10 +437,10 @@ func TestOrderClosedLoop(t *testing.T) {
 		t.Fatalf("复检通过后应销项: %+v", patrol.Orders[0])
 	}
 
-	// 继续走完剩余路线（停车场出入口）。
+	// 继续走完剩余路线（行健运动场）。
 	stepUntilPhase(t, "待记录")
-	if patrol.Points[2].Name != "停车场出入口" {
-		t.Fatalf("销项后应继续前往停车场出入口: %+v", patrol.Points[2])
+	if patrol.Points[2].Name != "行健运动场" {
+		t.Fatalf("销项后应继续前往行健运动场: %+v", patrol.Points[2])
 	}
 	if w := postRecord("正常"); w.Code != http.StatusOK {
 		t.Fatalf("记录正常应成功，实际 %d", w.Code)
