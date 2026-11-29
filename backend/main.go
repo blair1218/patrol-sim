@@ -1,22 +1,22 @@
-// main.go 是后端程序的入口文件。
-// 程序从 main() 函数开始执行。
 package main
 
 import (
-	"encoding/json" // 把结构体转成 JSON 文本
-	"net/http"     // 标准库自带的 Web 服务能力
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 )
 
-// healthResponse 是 /api/health 接口要返回的数据结构。
-// 结构体里每个字段后面的 `json:"..."` 标签，决定它在 JSON 里叫什么名字。
+const (
+	mapCols = 32
+	mapRows = 20
+)
+
 type healthResponse struct {
-	Status string `json:"status"`
+	Status  string `json:"status"`
 	Message string `json:"message"`
 }
 
-// robotResponse 是 /api/robot 接口返回的机器人状态。
 type robotResponse struct {
 	X      int    `json:"x"`
 	Y      int    `json:"y"`
@@ -24,88 +24,257 @@ type robotResponse struct {
 	Status string `json:"status"`
 }
 
-// moveRequest 是前端发送移动指令时的请求体。
 type moveRequest struct {
-	Dir string `json:"dir"` // up / down / left / right
+	Dir string `json:"dir"`
 }
 
-// cell 是地图上的一个坐标点（墙或巡检点）。
 type cell struct {
 	X int `json:"x"`
 	Y int `json:"y"`
 }
 
-// mapResponse 是 /api/map 返回的地图结构。
+type dormPoint struct {
+	Name string `json:"name"`
+	X    int    `json:"x"`
+	Y    int    `json:"y"`
+}
+
 type mapResponse struct {
-	Cols    int    `json:"cols"`
-	Rows    int    `json:"rows"`
-	Walls   []cell `json:"walls"`
-	Targets []cell `json:"targets"`
+	Cols    int         `json:"cols"`
+	Rows    int         `json:"rows"`
+	Walls   []cell      `json:"walls"`
+	Targets []dormPoint `json:"targets"`
+	Gate    cell        `json:"gate"`
+	Start   cell        `json:"start"`
 }
 
-// 地图边界：8 列 8 行，坐标从 0 开始，合法范围 0~7。
-const (
-	mapCols = 8
-	mapRows = 8
-)
+// 校园原图上的道路被抽象成隐藏网格；前端只显示原图，不显示这些格子。
+var roadCells = buildRoadCells()
 
-// walls 是不可通行的墙格。
-var walls = []cell{
-	{X: 3, Y: 0}, {X: 3, Y: 1}, {X: 3, Y: 2},
-	{X: 5, Y: 5}, {X: 5, Y: 6}, {X: 5, Y: 7},
-	{X: 1, Y: 4}, {X: 2, Y: 4},
-}
-
-// targets 是巡检点（机器人要去的地方）。
-var targets = []cell{
-	{X: 6, Y: 1}, {X: 1, Y: 6}, {X: 7, Y: 7},
-}
-
-// isWall 判断某坐标是不是墙。
-func isWall(x, y int) bool {
-	for _, w := range walls {
-		if w.X == x && w.Y == y {
-			return true
+func buildRoadCells() map[cell]bool {
+	roads := make(map[cell]bool)
+	segments := [][2]cell{
+		{{X: 19, Y: 19}, {X: 19, Y: 17}}, // 从校外向上进入图书馆前方校门
+		{{X: 19, Y: 17}, {X: 8, Y: 17}},  // 入门后沿下方道路直接向西
+		{{X: 8, Y: 17}, {X: 8, Y: 3}},    // 知行路，从运动场西侧通过
+		{{X: 8, Y: 6}, {X: 4, Y: 6}},     // 海强宿舍支路
+		{{X: 8, Y: 8}, {X: 4, Y: 8}},     // 海富宿舍支路
+		{{X: 8, Y: 5}, {X: 7, Y: 5}},     // 海德宿舍支路
+		{{X: 18, Y: 19}, {X: 21, Y: 19}}, // 校外待命区
+	}
+	for _, segment := range segments {
+		a, b := segment[0], segment[1]
+		dx := 0
+		if b.X > a.X {
+			dx = 1
+		} else if b.X < a.X {
+			dx = -1
+		}
+		dy := 0
+		if b.Y > a.Y {
+			dy = 1
+		} else if b.Y < a.Y {
+			dy = -1
+		}
+		for pos := a; ; pos = (cell{X: pos.X + dx, Y: pos.Y + dy}) {
+			roads[pos] = true
+			if pos == b {
+				break
+			}
 		}
 	}
-	return false
+	return roads
 }
 
-// mapHandler 返回地图：尺寸、墙和巡检点。
+var dorms = []dormPoint{
+	{Name: "海富宿舍", X: 4, Y: 8},
+	{Name: "海强宿舍", X: 4, Y: 6},
+	{Name: "海德宿舍", X: 7, Y: 5},
+}
+
+var (
+	gateCell  = cell{X: 19, Y: 17}
+	startCell = cell{X: 19, Y: 19}
+)
+
+type deliveryOrder struct {
+	ID     string `json:"id"`
+	Dorm   string `json:"dorm"`
+	Status string `json:"status"`
+}
+
+type deliveryState struct {
+	Phase     string          `json:"phase"`
+	Message   string          `json:"message"`
+	Orders    []deliveryOrder `json:"orders"`
+	Steps     int             `json:"steps"`
+	Completed int             `json:"completed"`
+	Total     int             `json:"total"`
+	Route     []cell          `json:"route"`
+}
+
+var robot = initialRobot()
+var delivery = initialDelivery()
+
+// 以下三个字段是当前配送任务的内部进度，不直接暴露给前端。
+var route []cell
+var stage string
+var current int
+
+func initialRobot() robotResponse {
+	return robotResponse{X: startCell.X, Y: startCell.Y, Facing: "左", Status: "待机"}
+}
+
+func initialDelivery() deliveryState {
+	return deliveryState{
+		Phase:   "等待人工接驳",
+		Message: "等待人工将友谊便利店的快递送到图书馆前方校门",
+		Orders: []deliveryOrder{
+			{ID: "YD001", Dorm: dorms[0].Name, Status: "待接驳"},
+			{ID: "YD002", Dorm: dorms[1].Name, Status: "待接驳"},
+			{ID: "YD003", Dorm: dorms[2].Name, Status: "待接驳"},
+		},
+		Total: len(dorms),
+		Route: []cell{},
+	}
+}
+
+func resetDelivery() {
+	robot = initialRobot()
+	delivery = initialDelivery()
+	route = []cell{}
+	stage = ""
+	current = 0
+}
+
+func writeJSON(w http.ResponseWriter, value interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(w).Encode(value)
+}
+
+func writeDeliveryState(w http.ResponseWriter) {
+	writeJSON(w, map[string]interface{}{"robot": robot, "delivery": delivery})
+}
+
+func syncRoute() {
+	delivery.Route = append([]cell{}, route...)
+}
+
+func isWall(x, y int) bool {
+	return !roadCells[cell{X: x, Y: y}]
+}
+
+// bfsPath 返回包含起点与终点的最短可行路径。
+func bfsPath(start, goal cell) ([]cell, bool) {
+	if start == goal {
+		return []cell{start}, true
+	}
+	visited := map[cell]bool{start: true}
+	prev := map[cell]cell{}
+	queue := []cell{start}
+	dirs := []cell{{X: 0, Y: -1}, {X: 0, Y: 1}, {X: -1, Y: 0}, {X: 1, Y: 0}}
+
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, dir := range dirs {
+			next := cell{X: cur.X + dir.X, Y: cur.Y + dir.Y}
+			if next.X < 0 || next.X >= mapCols || next.Y < 0 || next.Y >= mapRows || isWall(next.X, next.Y) || visited[next] {
+				continue
+			}
+			visited[next] = true
+			prev[next] = cur
+			if next == goal {
+				path := []cell{goal}
+				for pos := goal; pos != start; pos = prev[pos] {
+					path = append([]cell{prev[pos]}, path...)
+				}
+				return path, true
+			}
+			queue = append(queue, next)
+		}
+	}
+	return nil, false
+}
+
+func planRoute(goal cell) bool {
+	path, ok := bfsPath(cell{X: robot.X, Y: robot.Y}, goal)
+	if !ok {
+		delivery.Phase = "异常"
+		delivery.Message = "目标点不可达，配送已停止"
+		robot.Status = "受阻"
+		route = []cell{}
+		syncRoute()
+		return false
+	}
+	route = path
+	syncRoute()
+	return true
+}
+
+func faceAndMove(next cell) {
+	switch {
+	case next.X > robot.X:
+		robot.Facing = "右"
+	case next.X < robot.X:
+		robot.Facing = "左"
+	case next.Y > robot.Y:
+		robot.Facing = "下"
+	case next.Y < robot.Y:
+		robot.Facing = "上"
+	}
+	robot.X = next.X
+	robot.Y = next.Y
+}
+
+// handleArrival 处理到达接驳点或宿舍楼下后的状态流转。
+func handleArrival() {
+	if stage == "toGate" {
+		stage = "toDorm"
+		current = 0
+		delivery.Orders[current].Status = "配送中"
+		delivery.Message = "已进入图书馆前方校门并取件，前往" + dorms[current].Name
+		robot.Status = "配送中"
+		planRoute(cell{X: dorms[current].X, Y: dorms[current].Y})
+		return
+	}
+
+	delivery.Orders[current].Status = "已送达"
+	delivery.Completed++
+	if current+1 >= len(dorms) {
+		delivery.Phase = "已完成"
+		delivery.Message = "全部快递已送达宿舍楼下"
+		robot.Status = "配送完成"
+		route = []cell{}
+		syncRoute()
+		return
+	}
+
+	current++
+	delivery.Orders[current].Status = "配送中"
+	delivery.Message = "继续前往" + dorms[current].Name
+	robot.Status = "配送中"
+	planRoute(cell{X: dorms[current].X, Y: dorms[current].Y})
+}
+
 func mapHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(mapResponse{
-		Cols:    mapCols,
-		Rows:    mapRows,
-		Walls:   walls,
-		Targets: targets,
-	})
+	writeJSON(w, mapResponse{Cols: mapCols, Rows: mapRows, Walls: []cell{}, Targets: dorms, Gate: gateCell, Start: startCell})
 }
 
-// robot 是保存在后端内存里的机器人当前状态。
-// 基础版用内存即可；重启服务会回到初始位置。
-var robot = robotResponse{
-	X:      1,
-	Y:      1,
-	Facing: "上",
-	Status: "待机",
-}
-
-// robotHandler 返回机器人当前的位置、朝向和状态。
 func robotHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(robot)
+	writeJSON(w, robot)
 }
 
-// moveHandler 处理移动指令：先算下一步位置，越界就留在原地并记受阻。
 func moveHandler(w http.ResponseWriter, r *http.Request) {
+	if delivery.Phase == "配送中" {
+		http.Error(w, "自动配送期间不能手动移动", http.StatusConflict)
+		return
+	}
 	var req moveRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
 		return
 	}
-
-	// 按指令算出候选位置和朝向。方向用英文标识：up/down/left/right。
 	next := robotResponse{X: robot.X, Y: robot.Y, Facing: robot.Facing}
 	switch req.Dir {
 	case "up":
@@ -124,67 +293,113 @@ func moveHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "方向只能是 up/down/left/right", http.StatusBadRequest)
 		return
 	}
-
-	// 边界判断：候选位置出界或撞墙就不移动，状态记受阻。
 	if next.X < 0 || next.X >= mapCols || next.Y < 0 || next.Y >= mapRows || isWall(next.X, next.Y) {
 		robot.Status = "受阻"
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		json.NewEncoder(w).Encode(robot)
+		writeJSON(w, robot)
+		return
+	}
+	robot = next
+	robot.Status = "移动"
+	writeJSON(w, robot)
+}
+
+func stopHandler(w http.ResponseWriter, r *http.Request) {
+	if delivery.Phase == "配送中" {
+		delivery.Phase = "已暂停"
+		delivery.Message = "配送已暂停，可点击继续配送"
+	}
+	robot.Status = "待机"
+	writeDeliveryState(w)
+}
+
+// arriveHandler 只模拟人工交接，不让机器人驶出校园。
+func arriveHandler(w http.ResponseWriter, r *http.Request) {
+	if delivery.Phase != "等待人工接驳" {
+		writeDeliveryState(w)
+		return
+	}
+	for i := range delivery.Orders {
+		delivery.Orders[i].Status = "待配送"
+	}
+	delivery.Phase = "待取件"
+	delivery.Message = "快递已到达图书馆前方校门，可以开始校内配送"
+	writeDeliveryState(w)
+}
+
+func startDeliveryHandler(w http.ResponseWriter, r *http.Request) {
+	switch delivery.Phase {
+	case "等待人工接驳":
+		delivery.Message = "请先确认人工已将快递送到校园门口"
+	case "待取件":
+		delivery.Phase = "配送中"
+		stage = "toGate"
+		current = 0
+		robot.Status = "前往取件"
+		delivery.Message = "正在前往校园门口取件"
+		planRoute(gateCell)
+	case "已暂停":
+		delivery.Phase = "配送中"
+		robot.Status = "配送中"
+		delivery.Message = "继续校内配送"
+	}
+	writeDeliveryState(w)
+}
+
+// stepDeliveryHandler 每次最多前进一格，前端通过连续调用形成动画。
+func stepDeliveryHandler(w http.ResponseWriter, r *http.Request) {
+	if delivery.Phase != "配送中" {
+		writeDeliveryState(w)
+		return
+	}
+	if len(route) <= 1 {
+		handleArrival()
+		writeDeliveryState(w)
 		return
 	}
 
-	// 在界内：真正更新位置。
-	robot.X = next.X
-	robot.Y = next.Y
-	robot.Facing = next.Facing
-	robot.Status = "移动"
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(robot)
+	faceAndMove(route[1])
+	route = route[1:]
+	delivery.Steps++
+	if stage == "toGate" {
+		robot.Status = "前往取件"
+	} else {
+		robot.Status = "配送中"
+	}
+	syncRoute()
+	if len(route) == 1 {
+		handleArrival()
+	}
+	writeDeliveryState(w)
 }
 
-// stopHandler 停止当前动作：位置不变，状态置为待机。
-func stopHandler(w http.ResponseWriter, r *http.Request) {
-	robot.Status = "待机"
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(robot)
+func deliveryStateHandler(w http.ResponseWriter, r *http.Request) {
+	writeDeliveryState(w)
 }
 
-// healthHandler 是处理 /api/health 请求的函数（处理器）。
-// 它的固定写法：接收 http.ResponseWriter（用来写回响应）和 *http.Request（请求信息）。
+func deliveryResetHandler(w http.ResponseWriter, r *http.Request) {
+	resetDelivery()
+	writeDeliveryState(w)
+}
+
 func healthHandler(w http.ResponseWriter, r *http.Request) {
-	// 组装要返回的数据
-	resp := healthResponse{
-		Status:  "ok",
-		Message: "后端已启动，链路正常",
-	}
-
-	// 告诉浏览器：返回的内容是 JSON 格式
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-
-	// 把结构体编码成 JSON 并写回响应；出错时返回 500
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	writeJSON(w, healthResponse{Status: "ok", Message: "后端已启动，链路正常"})
 }
 
 func main() {
-	// 注册路由：访问 /api/health 时，交给 healthHandler 处理
 	http.HandleFunc("/api/health", healthHandler)
 	http.HandleFunc("/api/robot", robotHandler)
 	http.HandleFunc("/api/robot/move", moveHandler)
 	http.HandleFunc("/api/robot/stop", stopHandler)
 	http.HandleFunc("/api/map", mapHandler)
+	http.HandleFunc("/api/delivery/arrive", arriveHandler)
+	http.HandleFunc("/api/delivery/start", startDeliveryHandler)
+	http.HandleFunc("/api/delivery/step", stepDeliveryHandler)
+	http.HandleFunc("/api/delivery/state", deliveryStateHandler)
+	http.HandleFunc("/api/delivery/reset", deliveryResetHandler)
 
-	// 托管前端静态页面：frontend 目录里的 HTML/CSS/JS。
-	// 开发期后端同时负责出页面，避免单独再起一个前端服务做跨域转发。
 	frontendDir := filepath.Join("..", "frontend")
 	if _, err := os.Stat(frontendDir); err == nil {
 		http.Handle("/", http.FileServer(http.Dir(frontendDir)))
 	}
-
-	// 启动服务，监听本机 8080 端口。
-	// 第二个参数 nil 表示用默认的路由管理器。
-	// 这一行会一直运行，阻塞在这里，等待浏览器来访问。
 	http.ListenAndServe(":8080", nil)
 }

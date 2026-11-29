@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-// 每个用例前重置机器人状态，避免互相影响。
-func resetRobot() {
-	robot = robotResponse{X: 1, Y: 1, Facing: "上", Status: "待机"}
-}
-
-// postMove 是发送移动指令的测试辅助函数。
 func postMove(dir string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]string{"dir": dir})
 	req := httptest.NewRequest(http.MethodPost, "/api/robot/move", bytes.NewReader(body))
@@ -22,66 +16,139 @@ func postMove(dir string) *httptest.ResponseRecorder {
 	return w
 }
 
-// 正常移动：向右应 x+1，状态为移动。
+func postDelivery(handler http.HandlerFunc, path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, nil)
+	w := httptest.NewRecorder()
+	handler(w, req)
+	return w
+}
+
 func TestMoveRight(t *testing.T) {
-	resetRobot()
+	resetDelivery()
 	postMove("right")
-	if robot.X != 2 || robot.Y != 1 {
-		t.Fatalf("期望位置 (2,1)，实际 (%d,%d)", robot.X, robot.Y)
-	}
-	if robot.Status != "移动" {
-		t.Fatalf("期望状态 移动，实际 %s", robot.Status)
+	if robot.X != 20 || robot.Y != 19 || robot.Status != "移动" {
+		t.Fatalf("正常移动结果错误: %+v", robot)
 	}
 }
 
-// 越界拦截：一路向左到 x=0，再左应停在原地且状态受阻。
 func TestMoveOutOfBounds(t *testing.T) {
-	resetRobot()
-	postMove("left")  // x:1->0
-	postMove("left")  // 越界
-	if robot.X != 0 {
-		t.Fatalf("越界后应停在 x=0，实际 x=%d", robot.X)
-	}
-	if robot.Status != "受阻" {
-		t.Fatalf("期望状态 受阻，实际 %s", robot.Status)
+	resetDelivery()
+	robot.X, robot.Y = 0, 0
+	postMove("left")
+	if robot.X != 0 || robot.Status != "受阻" {
+		t.Fatalf("越界应停在原地并受阻: %+v", robot)
 	}
 }
 
-// 撞墙拦截：(2,1) 向右会撞 (3,1) 墙，应受阻且位置不变。
 func TestMoveIntoWall(t *testing.T) {
-	resetRobot()
-	postMove("right") // (1,1)->(2,1)
-	postMove("right") // 撞 (3,1) 墙
-	if robot.X != 2 || robot.Y != 1 {
-		t.Fatalf("撞墙后应停在 (2,1)，实际 (%d,%d)", robot.X, robot.Y)
-	}
-	if robot.Status != "受阻" {
-		t.Fatalf("期望状态 受阻，实际 %s", robot.Status)
+	resetDelivery()
+	robot.X, robot.Y = 16, 15
+	postMove("right")
+	if robot.X != 16 || robot.Y != 15 || robot.Status != "受阻" {
+		t.Fatalf("驶离道路应停在原地并受阻: %+v", robot)
 	}
 }
 
-// 非法指令：返回 400。
 func TestInvalidDirection(t *testing.T) {
-	resetRobot()
-	w := postMove("upward")
-	if w.Code != http.StatusBadRequest {
+	resetDelivery()
+	if w := postMove("upward"); w.Code != http.StatusBadRequest {
 		t.Fatalf("非法方向应返回 400，实际 %d", w.Code)
 	}
 }
 
-// 停止：状态应回到待机。
 func TestStop(t *testing.T) {
-	resetRobot()
-	postMove("down")
-	req := httptest.NewRequest(http.MethodPost, "/api/robot/stop", nil)
-	w := httptest.NewRecorder()
-	stopHandler(w, req)
+	resetDelivery()
+	postMove("left")
+	postDelivery(stopHandler, "/api/robot/stop")
 	if robot.Status != "待机" {
-		t.Fatalf("停止后应为 待机，实际 %s", robot.Status)
+		t.Fatalf("停止后应为待机，实际 %s", robot.Status)
 	}
 }
 
-// 地图接口：返回的墙和巡检点数量应与约定一致。
+func TestBFSPath(t *testing.T) {
+	start := gateCell
+	goal := cell{X: dorms[0].X, Y: dorms[0].Y}
+	path, ok := bfsPath(start, goal)
+	if !ok {
+		t.Fatal("应能找到沿校园道路通往宿舍的最短路径")
+	}
+	if path[0] != start || path[len(path)-1] != goal {
+		t.Fatalf("路径起终点错误: %+v", path)
+	}
+	for i := 1; i < len(path); i++ {
+		dx := path[i].X - path[i-1].X
+		dy := path[i].Y - path[i-1].Y
+		if abs(dx)+abs(dy) != 1 || isWall(path[i].X, path[i].Y) {
+			t.Fatalf("路径必须逐格相邻且不能穿墙: %+v", path)
+		}
+	}
+}
+
+// 行健运动场的大致网格区域不得成为配送捷径。
+func TestRouteAvoidsSportsField(t *testing.T) {
+	for _, dorm := range dorms {
+		path, ok := bfsPath(gateCell, cell{X: dorm.X, Y: dorm.Y})
+		if !ok {
+			t.Fatalf("校门到 %s 应有可行道路", dorm.Name)
+		}
+		for _, point := range path {
+			if point.X >= 9 && point.X <= 12 && point.Y >= 10 && point.Y <= 15 {
+				t.Fatalf("通往 %s 的路线穿过运动场: %+v", dorm.Name, path)
+			}
+		}
+	}
+}
+
+func TestDeliveryEntersGateFirst(t *testing.T) {
+	resetDelivery()
+	postDelivery(arriveHandler, "/api/delivery/arrive")
+	postDelivery(startDeliveryHandler, "/api/delivery/start")
+	postDelivery(stepDeliveryHandler, "/api/delivery/step")
+	postDelivery(stepDeliveryHandler, "/api/delivery/step")
+	if robot.X != gateCell.X || robot.Y != gateCell.Y {
+		t.Fatalf("机器人应先进入校门，实际位置: %+v", robot)
+	}
+	if delivery.Steps != 2 || delivery.Orders[0].Status != "配送中" {
+		t.Fatalf("入门后的订单状态错误: %+v", delivery)
+	}
+}
+
+func TestDeliveryFlow(t *testing.T) {
+	resetDelivery()
+	postDelivery(arriveHandler, "/api/delivery/arrive")
+	postDelivery(startDeliveryHandler, "/api/delivery/start")
+
+	for i := 0; i < 200 && delivery.Phase == "配送中"; i++ {
+		postDelivery(stepDeliveryHandler, "/api/delivery/step")
+	}
+	if delivery.Phase != "已完成" {
+		t.Fatalf("配送应完成，当前阶段: %s，提示: %s", delivery.Phase, delivery.Message)
+	}
+	if delivery.Completed != len(dorms) || delivery.Steps == 0 {
+		t.Fatalf("配送统计错误: %+v", delivery)
+	}
+	for _, order := range delivery.Orders {
+		if order.Status != "已送达" {
+			t.Fatalf("订单 %s 未送达: %s", order.ID, order.Status)
+		}
+	}
+	wantOrder := []string{"海富宿舍", "海强宿舍", "海德宿舍"}
+	for i, want := range wantOrder {
+		if delivery.Orders[i].Dorm != want {
+			t.Fatalf("配送顺序应为富→强→德，实际: %+v", delivery.Orders)
+		}
+	}
+}
+
+func TestManualMoveLockedDuringDelivery(t *testing.T) {
+	resetDelivery()
+	postDelivery(arriveHandler, "/api/delivery/arrive")
+	postDelivery(startDeliveryHandler, "/api/delivery/start")
+	if w := postMove("up"); w.Code != http.StatusConflict {
+		t.Fatalf("自动配送时手动移动应返回 409，实际 %d", w.Code)
+	}
+}
+
 func TestMap(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/map", nil)
 	w := httptest.NewRecorder()
@@ -90,10 +157,17 @@ func TestMap(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&m); err != nil {
 		t.Fatalf("地图返回不是合法 JSON: %v", err)
 	}
-	if m.Cols != mapCols || m.Rows != mapRows {
-		t.Fatalf("地图尺寸不符: %+v", m)
+	if m.Cols != mapCols || m.Rows != mapRows || len(m.Targets) != len(dorms) {
+		t.Fatalf("地图数据不符: %+v", m)
 	}
-	if len(m.Walls) == 0 || len(m.Targets) == 0 {
-		t.Fatalf("地图应包含墙和巡检点: %+v", m)
+	if m.Gate != gateCell || m.Start != startCell {
+		t.Fatalf("接驳点或待命点不符: %+v", m)
 	}
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
 }

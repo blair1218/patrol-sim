@@ -1,75 +1,94 @@
 <!DOCTYPE html>
-<!-- 校园实验室夜间巡检 · 机器人仿真 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>校园实验室夜间巡检</title>
+  <title>校园快递接驳 · 机器人仿真</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark"></span>
+      <span class="brand-mark">配</span>
       <div>
-        <h1>校园实验室 · 夜间巡检</h1>
-        <p class="subtitle">机器人自主巡检仿真系统</p>
+        <h1>校园快递接驳</h1>
+        <p class="subtitle">校外人工取件 · 校内机器人配送</p>
       </div>
     </div>
-    <span class="tag">二维仿真 · 巡检机器人</span>
+    <span class="tag">二维仿真 · 以校外韵达快递为例</span>
   </header>
 
-  <div class="layout">
-    <!-- 地图区 -->
+  <main class="layout">
     <section class="map-card">
-      <div class="map-head">
-        <span>实验室平面图</span>
-        <span class="legend">
-          <i class="dot wall"></i>墙体
-          <i class="dot target"></i>巡检点
-          <i class="dot robot"></i>机器人
-        </span>
+      <div class="handoff">
+        <div><small>校外段 · 人工负责</small><strong>友谊便利店</strong></div>
+        <span class="handoff-arrow">过一条马路 · 人工接驳 →</span>
+        <div><small>交接点</small><strong>校园门口</strong></div>
       </div>
-      <canvas id="map" width="480" height="480"></canvas>
+      <div class="map-head">
+        <span>广东海洋大学阳江校区 · 原图路线覆盖</span>
+        <span class="legend"><i class="dot target"></i>宿舍取件点 <i class="dot gate"></i>校门 <i class="dot robot"></i>立体机器人</span>
+      </div>
+      <div class="map-wrap">
+        <canvas id="map" width="900" height="572"></canvas>
+        <span class="view-badge">立体校园 · 2.5D</span>
+      </div>
+      <p class="map-note">基于校园导览图进行路线仿真，不作为精确测绘或真实导航使用。</p>
+
+      <details class="manual">
+        <summary>手动调试 <span>自动配送期间锁定</span></summary>
+        <div class="controls">
+          <div class="dpad">
+            <button data-dir="up" class="btn dir-up">上</button>
+            <button data-dir="left" class="btn dir-left">左</button>
+            <button data-dir="down" class="btn dir-down">下</button>
+            <button data-dir="right" class="btn dir-right">右</button>
+          </div>
+          <button id="stop" class="btn stop">暂停 / 停止</button>
+        </div>
+      </details>
     </section>
 
-    <!-- 任务面板 -->
     <aside class="panel">
-      <div class="panel-block">
-        <h2>巡检任务</h2>
-        <p class="muted">沿走廊逐个检查实验室设备状态</p>
-      </div>
+      <section class="panel-block task-head">
+        <span class="eyebrow">DELIVERY TASK</span>
+        <h2>韵达快递校内接驳</h2>
+        <p class="muted">先确认人工已将快递送到校门，再启动机器人逐格配送。</p>
+      </section>
 
-      <div class="panel-block status-block">
-        <span class="label">当前状态</span>
+      <section class="panel-block actions">
+        <button id="arrive" class="btn arrive-btn">① 快递已到校门</button>
+        <button id="start" class="btn start-btn" disabled>② 开始校内配送</button>
+        <button id="reset" class="btn reset-btn">重置演示</button>
+        <p id="message" class="message">正在读取任务状态…</p>
+      </section>
+
+      <section class="panel-block status-block">
+        <span class="label">机器人状态</span>
         <span id="status-badge" class="badge">待机</span>
-      </div>
+      </section>
 
-      <div class="panel-block">
-        <h3>位置与朝向</h3>
-        <div class="kv"><span>坐标</span><strong>第 <span id="pos-x">-</span> 列，第 <span id="pos-y">-</span> 行</strong></div>
+      <section class="stats">
+        <div><strong id="steps">0</strong><span>已走格数</span></div>
+        <div><strong id="minutes">0</strong><span>模拟分钟</span></div>
+        <div><strong id="completed">0/3</strong><span>送达订单</span></div>
+      </section>
+
+      <section class="panel-block">
+        <h3>模拟订单</h3>
+        <div id="orders" class="orders"></div>
+      </section>
+
+      <section class="panel-block position">
+        <h3>实时位置</h3>
+        <div class="kv"><span>坐标</span><strong>(<span id="pos-x">-</span>, <span id="pos-y">-</span>)</strong></div>
         <div class="kv"><span>朝向</span><strong id="facing">-</strong></div>
-      </div>
-
-      <div class="panel-block">
-        <h3>巡检点</h3>
-        <div id="targets" class="targets"></div>
-      </div>
+      </section>
 
       <p class="hint" id="health">后端：未连接</p>
+      <p class="disclaimer">订单、耗时和路线均为模拟数据，仅用于验证产品流程与路径规划。</p>
     </aside>
-  </div>
-
-  <!-- 控制区 -->
-  <div class="controls">
-    <div class="dpad">
-      <button data-dir="up" class="btn dir-up">上</button>
-      <button data-dir="left" class="btn dir-left">左</button>
-      <button data-dir="down" class="btn dir-down">下</button>
-      <button data-dir="right" class="btn dir-right">右</button>
-    </div>
-    <button id="stop" class="btn stop">停止</button>
-  </div>
+  </main>
 
   <script src="app.js"></script>
 </body>
