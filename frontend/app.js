@@ -4,8 +4,8 @@ const campusImage = new Image();
 campusImage.src = "/assets/campus-map-3d.png";
 campusImage.onload = () => renderAll();
 
-let mapData = { cols: 32, rows: 20, walls: [], targets: [], gate: { x: 19, y: 17 } };
-let robot = { x: 19, y: 19, facing: "左", status: "待机" };
+let mapData = { cols: 32, rows: 20, walls: [], targets: [], gate: { x: 22, y: 18 } };
+let robot = { x: 22, y: 19, facing: "左", status: "待机" };
 let delivery = { phase: "等待人工接驳", message: "", orders: [], steps: 0, completed: 0, total: 3, route: [] };
 let timer = null;
 

@@ -20,3 +20,11 @@ Thumbs.db
 # 依赖目录（如以后引入）
 vendor/
 node_modules/
+
+# 路线调试预览与临时裁剪图（可重新生成，不进版本库）
+docs/*preview*.png
+docs/*crop.png
+docs/*grid.png
+docs/route-on-annotation.png
+docs/道路校准图.png
+docs/道路校准图.jpg

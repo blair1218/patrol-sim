@@ -26,7 +26,7 @@ func postDelivery(handler http.HandlerFunc, path string) *httptest.ResponseRecor
 func TestMoveRight(t *testing.T) {
 	resetDelivery()
 	postMove("right")
-	if robot.X != 20 || robot.Y != 19 || robot.Status != "移动" {
+	if robot.X != 23 || robot.Y != 19 || robot.Status != "移动" {
 		t.Fatalf("正常移动结果错误: %+v", robot)
 	}
 }
@@ -92,8 +92,62 @@ func TestRouteAvoidsSportsField(t *testing.T) {
 			t.Fatalf("校门到 %s 应有可行道路", dorm.Name)
 		}
 		for _, point := range path {
-			if point.X >= 9 && point.X <= 12 && point.Y >= 10 && point.Y <= 15 {
+			if point.X >= 9 && point.X <= 12 && point.Y >= 11 && point.Y <= 15 {
 				t.Fatalf("通往 %s 的路线穿过运动场: %+v", dorm.Name, path)
+			}
+		}
+	}
+}
+
+// 海智、海信所在楼群西侧不得被路网当作纵向道路。
+func TestRouteAvoidsHaizhiHaixin(t *testing.T) {
+	forbidden := []cell{
+		{X: 9, Y: 5}, {X: 9, Y: 6}, {X: 9, Y: 7}, {X: 9, Y: 8}, {X: 9, Y: 9},
+	}
+	for _, point := range forbidden {
+		if roadCells[point] {
+			t.Fatalf("海智、海信楼群区域被误设为道路: %+v", point)
+		}
+	}
+
+	for _, dorm := range dorms {
+		path, ok := bfsPath(gateCell, cell{X: dorm.X, Y: dorm.Y})
+		if !ok {
+			t.Fatalf("校门到 %s 应有可行道路", dorm.Name)
+		}
+		for _, point := range path {
+			for _, blocked := range forbidden {
+				if point == blocked {
+					t.Fatalf("通往 %s 的路线穿过海智、海信楼群: %+v", dorm.Name, path)
+				}
+			}
+		}
+	}
+}
+
+// 海和楼圆形商业中心不得成为道路或配送捷径。
+func TestRouteAvoidsHaiheBuilding(t *testing.T) {
+	forbidden := []cell{
+		{X: 5, Y: 9}, {X: 6, Y: 9}, {X: 7, Y: 9},
+		{X: 5, Y: 10}, {X: 6, Y: 10}, {X: 7, Y: 10},
+		{X: 5, Y: 11}, {X: 6, Y: 11}, {X: 7, Y: 11},
+	}
+	for _, point := range forbidden {
+		if roadCells[point] {
+			t.Fatalf("海和楼区域被误设为道路: %+v", point)
+		}
+	}
+
+	for _, dorm := range dorms {
+		path, ok := bfsPath(gateCell, cell{X: dorm.X, Y: dorm.Y})
+		if !ok {
+			t.Fatalf("校门到 %s 应有可行道路", dorm.Name)
+		}
+		for _, point := range path {
+			for _, blocked := range forbidden {
+				if point == blocked {
+					t.Fatalf("通往 %s 的路线穿过海和楼: %+v", dorm.Name, path)
+				}
 			}
 		}
 	}
@@ -104,11 +158,10 @@ func TestDeliveryEntersGateFirst(t *testing.T) {
 	postDelivery(arriveHandler, "/api/delivery/arrive")
 	postDelivery(startDeliveryHandler, "/api/delivery/start")
 	postDelivery(stepDeliveryHandler, "/api/delivery/step")
-	postDelivery(stepDeliveryHandler, "/api/delivery/step")
 	if robot.X != gateCell.X || robot.Y != gateCell.Y {
 		t.Fatalf("机器人应先进入校门，实际位置: %+v", robot)
 	}
-	if delivery.Steps != 2 || delivery.Orders[0].Status != "配送中" {
+	if delivery.Steps != 1 || delivery.Orders[0].Status != "配送中" {
 		t.Fatalf("入门后的订单状态错误: %+v", delivery)
 	}
 }

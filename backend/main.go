@@ -54,13 +54,14 @@ var roadCells = buildRoadCells()
 func buildRoadCells() map[cell]bool {
 	roads := make(map[cell]bool)
 	segments := [][2]cell{
-		{{X: 19, Y: 19}, {X: 19, Y: 17}}, // 从校外向上进入图书馆前方校门
-		{{X: 19, Y: 17}, {X: 8, Y: 17}},  // 入门后沿下方道路直接向西
-		{{X: 8, Y: 17}, {X: 8, Y: 3}},    // 知行路，从运动场西侧通过
-		{{X: 8, Y: 6}, {X: 4, Y: 6}},     // 海强宿舍支路
-		{{X: 8, Y: 8}, {X: 4, Y: 8}},     // 海富宿舍支路
-		{{X: 8, Y: 5}, {X: 7, Y: 5}},     // 海德宿舍支路
-		{{X: 18, Y: 19}, {X: 21, Y: 19}}, // 校外待命区
+		{{X: 22, Y: 19}, {X: 22, Y: 18}}, // 唯一入口：图书馆前方大门
+		{{X: 22, Y: 18}, {X: 16, Y: 18}}, // 接驳路至景行路
+		{{X: 16, Y: 18}, {X: 16, Y: 10}}, // 景行路
+		{{X: 16, Y: 10}, {X: 8, Y: 10}},  // 中部横向道路
+		{{X: 8, Y: 10}, {X: 8, Y: 5}},    // 知行路：沿楼群西侧黄线，避开海智、海信
+		{{X: 8, Y: 8}, {X: 6, Y: 8}},     // 海和楼北侧道路
+		{{X: 6, Y: 8}, {X: 6, Y: 6}},     // 宿舍区内纵向道路
+		{{X: 18, Y: 19}, {X: 23, Y: 19}}, // 校外待命区
 	}
 	for _, segment := range segments {
 		a, b := segment[0], segment[1]
@@ -87,14 +88,14 @@ func buildRoadCells() map[cell]bool {
 }
 
 var dorms = []dormPoint{
-	{Name: "海富宿舍", X: 4, Y: 8},
-	{Name: "海强宿舍", X: 4, Y: 6},
-	{Name: "海德宿舍", X: 7, Y: 5},
+	{Name: "海富宿舍", X: 6, Y: 8},
+	{Name: "海强宿舍", X: 6, Y: 6},
+	{Name: "海德宿舍", X: 8, Y: 5},
 }
 
 var (
-	gateCell  = cell{X: 19, Y: 17}
-	startCell = cell{X: 19, Y: 19}
+	gateCell  = cell{X: 22, Y: 18}
+	startCell = cell{X: 22, Y: 19}
 )
 
 type deliveryOrder struct {
