@@ -6,10 +6,11 @@ campusImage.onload = () => renderAll();
 
 let mapData = { cols: 32, rows: 20, walls: [], targets: [], gate: { x: 22, y: 18 } };
 let robot = { x: 22, y: 19, facing: "左", status: "待机" };
-let delivery = { phase: "等待人工接驳", message: "", orders: [], steps: 0, completed: 0, total: 3, route: [] };
+let patrol = { phase: "待命中", message: "", points: [], records: [], steps: 0, completed: 0, total: 3, route: [] };
 let timer = null;
 
 const COLORS = { route: "#00e5ff", target: "#20d994", gate: "#ff9f43", robot: "#4aa8ff" };
+const RECORDED_COLORS = { "正常": "#43d6a0", "疑似异常": "#f6b756", "告警": "#fb7185" };
 
 async function request(path, options = {}) {
   const res = await fetch(path, options);
@@ -19,13 +20,13 @@ async function request(path, options = {}) {
 
 function applyState(data) {
   robot = data.robot;
-  delivery = data.delivery;
+  patrol = data.patrol;
   renderAll();
 }
 
 async function loadAll() {
   try {
-    const [map, state] = await Promise.all([request("/api/map"), request("/api/delivery/state")]);
+    const [map, state] = await Promise.all([request("/api/map"), request("/api/patrol/state")]);
     mapData = map;
     applyState(state);
     document.getElementById("health").textContent = "后端：已连接";
@@ -58,12 +59,12 @@ function drawCampus() {
 }
 
 function drawRoute() {
-  if (!delivery.route || delivery.route.length < 2) return;
+  if (!patrol.route || patrol.route.length < 2) return;
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.beginPath();
-  delivery.route.forEach((position, index) => {
+  patrol.route.forEach((position, index) => {
     const p = pixel(position);
     if (index === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
   });
@@ -130,29 +131,37 @@ function drawPin(position, color, label, subtitle) {
   ctx.restore();
 }
 
-function orderForDorm(name) {
-  return delivery.orders.find((order) => order.dorm === name);
+function pointForTarget(name) {
+  return patrol.points.find((point) => point.name === name);
 }
 
 function drawTargets() {
   mapData.targets.forEach((target) => {
-    const order = orderForDorm(target.name);
-    const done = order && order.status === "已送达";
-    const active = order && order.status === "配送中";
-    const color = done ? COLORS.target : active ? COLORS.gate : "#8b5cf6";
-    drawPin(target, color, target.name, done ? "已送达 ✓" : active ? "配送中" : "等待配送");
+    const point = pointForTarget(target.name);
+    const done = point && point.status === "已记录";
+    const pending = point && point.status === "待记录";
+    const active = point && point.status === "巡查中";
+    const color = done && RECORDED_COLORS[point.recorded] ? RECORDED_COLORS[point.recorded]
+      : done ? COLORS.target
+      : pending || active ? COLORS.gate
+      : "#8b5cf6";
+    const subtitle = done ? `${point.recorded} ✓`
+      : pending ? "待记录"
+      : active ? "巡查中"
+      : "待巡查";
+    drawPin(target, color, target.name, subtitle);
   });
-  drawPin(mapData.gate, COLORS.gate, "校园门口", "人工接驳点");
+  drawPin(mapData.gate, COLORS.gate, "园区主门", "巡检入口");
 }
 
-function drawPackage(x, y) {
+// 巡检记录标记：到点记录时机器人顶部显示的轻量 2.5D 卡片。
+function drawRecordTag(x, y) {
   ctx.save();
-  // 包裹的三个可见面。
-  ctx.fillStyle = "#ffd166";
+  ctx.fillStyle = "#7ef0d0";
   ctx.beginPath(); ctx.moveTo(x - 8, y - 8); ctx.lineTo(x, y - 12); ctx.lineTo(x + 9, y - 8); ctx.lineTo(x + 1, y - 4); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#e89b32";
+  ctx.fillStyle = "#35b892";
   ctx.beginPath(); ctx.moveTo(x - 8, y - 8); ctx.lineTo(x + 1, y - 4); ctx.lineTo(x + 1, y + 6); ctx.lineTo(x - 8, y + 2); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#c67a24";
+  ctx.fillStyle = "#22906f";
   ctx.beginPath(); ctx.moveTo(x + 1, y - 4); ctx.lineTo(x + 9, y - 8); ctx.lineTo(x + 9, y + 2); ctx.lineTo(x + 1, y + 6); ctx.closePath(); ctx.fill();
   ctx.restore();
 }
@@ -183,41 +192,61 @@ function drawRobot() {
   else if (robot.facing === "右") ctx.fillRect(x + 10, y - 2, 4, 6);
   else ctx.fillRect(x - 3, y + 8, 6, 4);
 
-  if (delivery.orders.some((order) => order.status === "配送中")) drawPackage(x + 2, y - 18);
+  if (patrol.phase === "待记录") drawRecordTag(x + 2, y - 18);
   ctx.restore();
 }
 
 function statusClass(status) {
-  if (["配送中", "已送达"].includes(status)) return "done";
-  if (["待配送", "待接驳"].includes(status)) return "waiting";
+  if (status === "已记录") return "done";
+  if (status === "待巡查") return "waiting";
   return "active";
+}
+
+function recordedClass(recorded) {
+  if (recorded === "正常") return "st-normal";
+  if (recorded === "疑似异常") return "st-warn";
+  if (recorded === "告警") return "st-alert";
+  return "";
 }
 
 function renderPanel() {
   document.getElementById("pos-x").textContent = robot.x;
   document.getElementById("pos-y").textContent = robot.y;
   document.getElementById("facing").textContent = robot.facing;
-  document.getElementById("steps").textContent = delivery.steps;
-  document.getElementById("minutes").textContent = (delivery.steps * 0.2).toFixed(1);
-  document.getElementById("completed").textContent = `${delivery.completed}/${delivery.total}`;
-  document.getElementById("message").textContent = delivery.message;
+  document.getElementById("steps").textContent = patrol.steps;
+  document.getElementById("minutes").textContent = (patrol.steps * 0.2).toFixed(1);
+  document.getElementById("completed").textContent = `${patrol.completed}/${patrol.total}`;
+  document.getElementById("message").textContent = patrol.message;
 
   const badge = document.getElementById("status-badge");
   badge.textContent = robot.status;
-  const moving = robot.status.includes("配送") || robot.status.includes("取件");
+  const moving = robot.status.includes("巡检") || robot.status.includes("主门");
   badge.className = "badge" + (moving ? " moving" : robot.status === "受阻" ? " blocked" : "");
 
-  document.getElementById("orders").innerHTML = delivery.orders.map((order) => `
-    <div class="order ${statusClass(order.status)}">
-      <div><strong>${order.id}</strong><span>${order.dorm}</span></div>
-      <em>${order.status}</em>
+  document.getElementById("points").innerHTML = patrol.points.map((point) => `
+    <div class="order ${statusClass(point.status)}">
+      <div><strong>${point.id}</strong><span>${point.name}</span></div>
+      <em class="${recordedClass(point.recorded)}">${point.status === "已记录" ? `${point.recorded} · 已记录` : point.status}</em>
     </div>`).join("");
 
-  document.getElementById("arrive").disabled = delivery.phase !== "等待人工接驳";
-  document.getElementById("start").disabled = !["待取件", "已暂停"].includes(delivery.phase);
-  document.getElementById("start").textContent = delivery.phase === "已暂停" ? "继续校内配送" : "② 开始校内配送";
+  const ledger = document.getElementById("ledger");
+  if (patrol.records.length === 0) {
+    ledger.innerHTML = '<p class="muted">暂无记录，完成巡查后自动生成。</p>';
+  } else {
+    ledger.innerHTML = patrol.records.map((record) => `
+      <div class="ledger-row">
+        <span class="ledger-point">${record.point}</span>
+        <em class="${recordedClass(record.status)}">${record.status}</em>
+        <span class="ledger-step">第 ${record.step} 格</span>
+      </div>`).join("");
+  }
+
+  document.getElementById("begin").disabled = patrol.phase !== "待命中";
+  document.getElementById("start").disabled = !["待出发", "已暂停"].includes(patrol.phase);
+  document.getElementById("start").textContent = patrol.phase === "已暂停" ? "继续巡查" : "② 开始巡查";
+  document.getElementById("record-actions").style.display = patrol.phase === "待记录" ? "grid" : "none";
   document.querySelectorAll(".controls button[data-dir]").forEach((button) => {
-    button.disabled = delivery.phase === "配送中";
+    button.disabled = patrol.phase === "巡检中";
   });
 }
 
@@ -240,30 +269,43 @@ async function sendMove(dir) {
   }
 }
 
-async function deliveryTick() {
+async function patrolTick() {
   timer = null;
   try {
-    applyState(await request("/api/delivery/step", { method: "POST" }));
-    if (delivery.phase === "配送中") timer = setTimeout(deliveryTick, 180);
+    applyState(await request("/api/patrol/step", { method: "POST" }));
+    if (patrol.phase === "巡检中") timer = setTimeout(patrolTick, 180);
   } catch (err) {
     document.getElementById("message").textContent = err.message;
   }
 }
 
 function startAnimation() {
-  if (timer === null && delivery.phase === "配送中") deliveryTick();
+  if (timer === null && patrol.phase === "巡检中") patrolTick();
 }
 
-document.getElementById("arrive").addEventListener("click", async () => {
-  applyState(await request("/api/delivery/arrive", { method: "POST" }));
+document.getElementById("begin").addEventListener("click", async () => {
+  applyState(await request("/api/patrol/begin", { method: "POST" }));
 });
 document.getElementById("start").addEventListener("click", async () => {
-  applyState(await request("/api/delivery/start", { method: "POST" }));
+  applyState(await request("/api/patrol/start", { method: "POST" }));
   startAnimation();
+});
+document.querySelectorAll("#record-actions button[data-status]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    try {
+      applyState(await request("/api/patrol/record", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: button.dataset.status }),
+      }));
+      startAnimation();
+    } catch (err) {
+      document.getElementById("message").textContent = err.message;
+    }
+  });
 });
 document.getElementById("reset").addEventListener("click", async () => {
   if (timer !== null) { clearTimeout(timer); timer = null; }
-  applyState(await request("/api/delivery/reset", { method: "POST" }));
+  applyState(await request("/api/patrol/reset", { method: "POST" }));
 });
 document.getElementById("stop").addEventListener("click", async () => {
   if (timer !== null) { clearTimeout(timer); timer = null; }
@@ -274,8 +316,8 @@ document.querySelectorAll(".controls button[data-dir]").forEach((button) => {
 });
 
 setInterval(async () => {
-  if (timer === null && delivery.phase !== "配送中") {
-    try { applyState(await request("/api/delivery/state")); } catch (_) { /* 保留当前画面 */ }
+  if (timer === null && patrol.phase !== "巡检中") {
+    try { applyState(await request("/api/patrol/state")); } catch (_) { /* 保留当前画面 */ }
   }
 }, 2500);
 

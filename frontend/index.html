@@ -3,40 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>校园快递接驳 · 机器人仿真</title>
-  <link rel="stylesheet" href="style.css?v=14" />
+  <title>园区安防巡检 · 机器人仿真</title>
+  <link rel="stylesheet" href="style.css?v=15" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark">配</span>
+      <span class="brand-mark">巡</span>
       <div>
-        <h1>校园快递接驳</h1>
-        <p class="subtitle">校外人工取件 · 校内机器人配送</p>
+        <h1>园区安防巡检</h1>
+        <p class="subtitle">固定路线巡查 · 点位状态记录留痕</p>
       </div>
     </div>
-    <span class="tag">二维仿真 · 以校外韵达快递为例</span>
+    <span class="tag">二维仿真 · 以产业园区安防巡检为例</span>
   </header>
 
   <main class="layout">
     <section class="map-card">
       <div class="handoff">
-        <div><small>校外段 · 人工负责</small><strong>友谊便利店</strong></div>
-        <span class="handoff-arrow">过一条马路 · 人工接驳 →</span>
-        <div><small>交接点</small><strong>校园门口</strong></div>
+        <div><small>班次起点</small><strong>机器人待命区</strong></div>
+        <span class="handoff-arrow">管理员确认班次 →</span>
+        <div><small>巡检入口</small><strong>园区主门</strong></div>
       </div>
       <div class="map-head">
-        <span>广东海洋大学阳江校区 · 原图路线覆盖</span>
-        <span class="legend"><i class="dot target"></i>宿舍取件点 <i class="dot gate"></i>校门 <i class="dot robot"></i>立体机器人</span>
+        <span>抽象园区导览图 · 原图路线覆盖</span>
+        <span class="legend"><i class="dot target"></i>巡检点位 <i class="dot gate"></i>园区主门 <i class="dot robot"></i>立体机器人</span>
       </div>
       <div class="map-wrap">
         <canvas id="map" width="900" height="572"></canvas>
-        <span class="view-badge">立体校园 · 2.5D</span>
+        <span class="view-badge">立体园区 · 2.5D</span>
       </div>
-      <p class="map-note">基于校园导览图进行路线仿真，不作为精确测绘或真实导航使用。</p>
+      <p class="map-note">基于抽象园区导览图进行路线仿真，不作为精确测绘或真实导航使用。</p>
 
       <details class="manual">
-        <summary>手动调试 <span>自动配送期间锁定</span></summary>
+        <summary>手动调试 <span>自动巡检期间锁定</span></summary>
         <div class="controls">
           <div class="dpad">
             <button data-dir="up" class="btn dir-up">上</button>
@@ -51,16 +51,22 @@
 
     <aside class="panel">
       <section class="panel-block task-head">
-        <span class="eyebrow">DELIVERY TASK</span>
-        <h2>韵达快递校内接驳</h2>
-        <p class="muted">先确认人工已将快递送到校门，再启动机器人逐格配送。</p>
+        <span class="eyebrow">PATROL TASK</span>
+        <h2>园区安防巡检班次</h2>
+        <p class="muted">先确认班次开始，再启动机器人沿固定路线巡查并逐点记录状态。</p>
       </section>
 
       <section class="panel-block actions">
-        <button id="arrive" class="btn arrive-btn">① 快递已到校门</button>
-        <button id="start" class="btn start-btn" disabled>② 开始校内配送</button>
+        <button id="begin" class="btn begin-btn">① 确认开始巡检班次</button>
+        <div id="record-actions" class="record-actions" style="display:none">
+          <span class="record-label">到达点位，请记录状态：</span>
+          <button class="btn rec-normal" data-status="正常">正常</button>
+          <button class="btn rec-warn" data-status="疑似异常">疑似异常</button>
+          <button class="btn rec-alert" data-status="告警">告警</button>
+        </div>
+        <button id="start" class="btn start-btn" disabled>② 开始巡查</button>
         <button id="reset" class="btn reset-btn">重置演示</button>
-        <p id="message" class="message">正在读取任务状态…</p>
+        <p id="message" class="message">正在读取巡检状态…</p>
       </section>
 
       <section class="panel-block status-block">
@@ -71,12 +77,17 @@
       <section class="stats">
         <div><strong id="steps">0</strong><span>已走格数</span></div>
         <div><strong id="minutes">0</strong><span>模拟分钟</span></div>
-        <div><strong id="completed">0/3</strong><span>送达订单</span></div>
+        <div><strong id="completed">0/3</strong><span>已记录点位</span></div>
       </section>
 
       <section class="panel-block">
-        <h3>模拟订单</h3>
-        <div id="orders" class="orders"></div>
+        <h3>巡检点位</h3>
+        <div id="points" class="orders"></div>
+      </section>
+
+      <section class="panel-block">
+        <h3>巡检台账</h3>
+        <div id="ledger" class="ledger"><p class="muted">暂无记录，完成巡查后自动生成。</p></div>
       </section>
 
       <section class="panel-block position">
@@ -86,10 +97,10 @@
       </section>
 
       <p class="hint" id="health">后端：未连接</p>
-      <p class="disclaimer">订单、耗时和路线均为模拟数据，仅用于验证产品流程与路径规划。</p>
+      <p class="disclaimer">点位状态、耗时和路线均为模拟数据，不接入真实摄像头识别或告警推送，仅用于验证产品流程与路径规划。</p>
     </aside>
   </main>
 
-  <script src="app.js?v=14"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>
