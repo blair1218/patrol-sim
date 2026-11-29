@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,6 +31,10 @@ type moveRequest struct {
 
 type recordRequest struct {
 	Status string `json:"status"`
+}
+
+type resolveRequest struct {
+	ID string `json:"id"`
 }
 
 type cell struct {
@@ -120,6 +125,19 @@ type patrolRecord struct {
 	Point  string `json:"point"`
 	Status string `json:"status"`
 	Step   int    `json:"step"`
+	Kind   string `json:"kind"` // 巡检 / 复检
+}
+
+// workOrder 隐患工单：记录异常自动开单，处置完成后由机器人复检销项。
+type workOrder struct {
+	ID          string `json:"id"`
+	PointID     string `json:"pointId"`
+	PointName   string `json:"pointName"`
+	Level       string `json:"level"`
+	Status      string `json:"status"` // 处置中 / 待复检 / 已销项
+	CreatedStep int    `json:"createdStep"`
+	ClosedStep  int    `json:"closedStep"`
+	Rounds      int    `json:"rounds"`
 }
 
 type patrolState struct {
@@ -127,6 +145,7 @@ type patrolState struct {
 	Message   string         `json:"message"`
 	Points    []pointState   `json:"points"`
 	Records   []patrolRecord `json:"records"`
+	Orders    []workOrder    `json:"orders"`
 	Steps     int            `json:"steps"`
 	Completed int            `json:"completed"`
 	Total     int            `json:"total"`
@@ -136,10 +155,21 @@ type patrolState struct {
 var robot = initialRobot()
 var patrol = initialPatrol()
 
-// 以下三个字段是当前巡检任务的内部进度，不直接暴露给前端。
+// 以下字段是当前巡检任务的内部进度，不直接暴露给前端。
 var route []cell
 var stage string
-var current int
+var nextPoint int
+var pendingOrder string
+var orderSeq int
+
+// goalTask 是机器人的待抵达目标：point 为 scheduled 巡检点位索引；
+// orderID 非空表示这是一次工单复检任务（动态插队的改道目标）。
+type goalTask struct {
+	point   int
+	orderID string
+}
+
+var goalQueue []goalTask
 
 func initialRobot() robotResponse {
 	return robotResponse{X: startCell.X, Y: startCell.Y, Facing: "左", Status: "待机"}
@@ -155,6 +185,7 @@ func initialPatrol() patrolState {
 			{ID: "P003", Name: patrolPoints[2].Name, Status: "待巡查", Recorded: "-"},
 		},
 		Records: []patrolRecord{},
+		Orders:  []workOrder{},
 		Total:   len(patrolPoints),
 		Route:   []cell{},
 	}
@@ -165,7 +196,10 @@ func resetPatrol() {
 	patrol = initialPatrol()
 	route = []cell{}
 	stage = ""
-	current = 0
+	nextPoint = 0
+	pendingOrder = ""
+	orderSeq = 0
+	goalQueue = []goalTask{}
 }
 
 func writeJSON(w http.ResponseWriter, value interface{}) {
@@ -248,24 +282,94 @@ func faceAndMove(next cell) {
 	robot.Y = next.Y
 }
 
-// handleArrival 处理到达园区主门或巡检点位后的状态流转。
+func pointCell(index int) cell {
+	return cell{X: patrolPoints[index].X, Y: patrolPoints[index].Y}
+}
+
+func openOrderCount() int {
+	count := 0
+	for _, order := range patrol.Orders {
+		if order.Status != "已销项" {
+			count++
+		}
+	}
+	return count
+}
+
+// finishPatrol 结束班次；若仍有未销项工单，在提示中如实说明。
+func finishPatrol() {
+	patrol.Phase = "巡检完成"
+	if open := openOrderCount(); open > 0 {
+		patrol.Message = fmt.Sprintf("巡检台账已生成，尚有 %d 项工单未销项", open)
+	} else {
+		patrol.Message = "全部点位已记录，隐患全部销项，巡检台账已生成"
+	}
+	robot.Status = "巡检完成"
+	route = []cell{}
+	syncRoute()
+}
+
+// advanceToNextGoal 弹出目标队列的下一个任务并规划路线；
+// 队列为空时返回 false，由调用方结束班次。
+func advanceToNextGoal() bool {
+	if len(goalQueue) == 0 {
+		return false
+	}
+	task := goalQueue[0]
+	goalQueue = goalQueue[1:]
+	pendingOrder = task.orderID
+	nextPoint = task.point
+	name := patrolPoints[task.point].Name
+	patrol.Phase = "巡检中"
+	if task.orderID == "" {
+		patrol.Points[nextPoint].Status = "巡查中"
+		patrol.Message = "继续前往" + name
+		robot.Status = "巡检中"
+	} else {
+		patrol.Message = "复检任务：改道前往" + name
+		robot.Status = "前往复检"
+	}
+	planRoute(pointCell(task.point))
+	return true
+}
+
+// handleArrival 处理到达园区主门或目标任务点后的状态流转。
 func handleArrival() {
 	if stage == "toEntry" {
-		stage = "toPoint"
-		current = 0
-		patrol.Points[current].Status = "巡查中"
-		patrol.Message = "已进入园区主门，前往" + patrolPoints[current].Name
-		robot.Status = "巡检中"
-		planRoute(cell{X: patrolPoints[current].X, Y: patrolPoints[current].Y})
+		stage = "visit"
+		advanceToNextGoal()
 		return
 	}
 
-	patrol.Points[current].Status = "待记录"
+	if pendingOrder != "" {
+		patrol.Phase = "待复检"
+		patrol.Message = "已到达" + patrolPoints[nextPoint].Name + "，请复核隐患处置结果"
+		robot.Status = "复检中"
+		route = []cell{}
+		syncRoute()
+		return
+	}
+
+	patrol.Points[nextPoint].Status = "待记录"
 	patrol.Phase = "待记录"
-	patrol.Message = "已到达" + patrol.Points[current].Name + "，请记录点位状态"
+	patrol.Message = "已到达" + patrol.Points[nextPoint].Name + "，请记录点位状态"
 	robot.Status = "记录中"
 	route = []cell{}
 	syncRoute()
+}
+
+func createWorkOrder(pointIndex int, level string) workOrder {
+	orderSeq++
+	order := workOrder{
+		ID:          fmt.Sprintf("W%03d", orderSeq),
+		PointID:     patrol.Points[pointIndex].ID,
+		PointName:   patrol.Points[pointIndex].Name,
+		Level:       level,
+		Status:      "处置中",
+		CreatedStep: patrol.Steps,
+	}
+	patrol.Orders = append(patrol.Orders, order)
+	return order
 }
 
 func mapHandler(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +381,7 @@ func robotHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func moveHandler(w http.ResponseWriter, r *http.Request) {
-	if patrol.Phase == "巡检中" {
+	if patrol.Phase == "巡检中" || patrol.Phase == "待复检" {
 		http.Error(w, "自动巡检期间不能手动移动", http.StatusConflict)
 		return
 	}
@@ -339,7 +443,8 @@ func startPatrolHandler(w http.ResponseWriter, r *http.Request) {
 	case "待出发":
 		patrol.Phase = "巡检中"
 		stage = "toEntry"
-		current = 0
+		nextPoint = 0
+		goalQueue = []goalTask{{point: 0}, {point: 1}, {point: 2}}
 		robot.Status = "前往主门"
 		patrol.Message = "正在前往园区主门"
 		planRoute(gateCell)
@@ -368,6 +473,8 @@ func stepPatrolHandler(w http.ResponseWriter, r *http.Request) {
 	patrol.Steps++
 	if stage == "toEntry" {
 		robot.Status = "前往主门"
+	} else if pendingOrder != "" {
+		robot.Status = "前往复检"
 	} else {
 		robot.Status = "巡检中"
 	}
@@ -378,7 +485,7 @@ func stepPatrolHandler(w http.ResponseWriter, r *http.Request) {
 	writePatrolState(w)
 }
 
-// recordHandler 在到达点位后写入模拟状态记录；不承诺真实识别结果。
+// recordHandler 在到达点位后写入模拟状态记录；异常状态自动开出隐患工单。
 func recordHandler(w http.ResponseWriter, r *http.Request) {
 	if patrol.Phase != "待记录" {
 		http.Error(w, "当前没有待记录的点位", http.StatusConflict)
@@ -394,31 +501,131 @@ func recordHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	patrol.Points[current].Status = "已记录"
-	patrol.Points[current].Recorded = req.Status
+	patrol.Points[nextPoint].Status = "已记录"
+	patrol.Points[nextPoint].Recorded = req.Status
 	patrol.Records = append(patrol.Records, patrolRecord{
-		Point:  patrol.Points[current].Name,
+		Point:  patrol.Points[nextPoint].Name,
 		Status: req.Status,
 		Step:   patrol.Steps,
+		Kind:   "巡检",
 	})
 	patrol.Completed++
 
-	if current+1 >= len(patrolPoints) {
-		patrol.Phase = "巡检完成"
-		patrol.Message = "全部点位已记录，巡检台账已生成"
-		robot.Status = "巡检完成"
-		route = []cell{}
-		syncRoute()
+	if req.Status != "正常" {
+		order := createWorkOrder(nextPoint, req.Status)
+		patrol.Message = "已记录" + req.Status + "，工单 " + order.ID + " 已派发处置"
+	} else {
+		patrol.Message = "已记录" + patrol.Points[nextPoint].Name + "状态正常"
+	}
+
+	if !advanceToNextGoal() {
+		finishPatrol()
+	}
+	writePatrolState(w)
+}
+
+// resolveOrderHandler 保安确认隐患处置完成，工单转为待复检，
+// 复检任务插队进入机器人目标队列，实现路线动态重规划。
+func resolveOrderHandler(w http.ResponseWriter, r *http.Request) {
+	var req resolveRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
+		return
+	}
+	index := -1
+	for i := range patrol.Orders {
+		if patrol.Orders[i].ID == req.ID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		http.Error(w, "工单不存在", http.StatusNotFound)
+		return
+	}
+	order := &patrol.Orders[index]
+	if order.Status != "处置中" {
+		http.Error(w, "仅处置中的工单可以确认完成", http.StatusConflict)
+		return
+	}
+	order.Status = "待复检"
+
+	pointIndex := -1
+	for i := range patrolPoints {
+		if patrol.Points[i].ID == order.PointID {
+			pointIndex = i
+			break
+		}
+	}
+	task := goalTask{point: pointIndex, orderID: order.ID}
+
+	switch patrol.Phase {
+	case "巡检完成":
+		patrol.Phase = "巡检中"
+		stage = "visit"
+		pendingOrder = order.ID
+		robot.Status = "前往复检"
+		patrol.Message = "工单 " + order.ID + " 处置完成，机器人出发复检"
+		planRoute(pointCell(pointIndex))
 		writePatrolState(w)
+		return
+	default:
+		// 复检任务插队：当前路线走完后优先复核该点位。
+		goalQueue = append([]goalTask{task}, goalQueue...)
+		patrol.Message = "工单 " + order.ID + " 处置完成，已插入复检任务"
+	}
+	writePatrolState(w)
+}
+
+// recheckHandler 机器人到达隐患点位后的复核记录：通过则销项，未通过则重新处置。
+func recheckHandler(w http.ResponseWriter, r *http.Request) {
+	if patrol.Phase != "待复检" {
+		http.Error(w, "当前没有待复检的点位", http.StatusConflict)
+		return
+	}
+	var req recordRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
+		return
+	}
+	if !allowedRecordStatuses[req.Status] {
+		http.Error(w, "复核结果只能是 正常/疑似异常/告警", http.StatusBadRequest)
+		return
+	}
+	var order *workOrder
+	for i := range patrol.Orders {
+		if patrol.Orders[i].ID == pendingOrder {
+			order = &patrol.Orders[i]
+			break
+		}
+	}
+	if order == nil {
+		http.Error(w, "复检任务没有关联工单", http.StatusConflict)
 		return
 	}
 
-	current++
-	patrol.Points[current].Status = "巡查中"
-	patrol.Phase = "巡检中"
-	patrol.Message = "继续前往" + patrol.Points[current].Name
-	robot.Status = "巡检中"
-	planRoute(cell{X: patrolPoints[current].X, Y: patrolPoints[current].Y})
+	patrol.Records = append(patrol.Records, patrolRecord{
+		Point:  order.PointName,
+		Status: req.Status,
+		Step:   patrol.Steps,
+		Kind:   "复检",
+	})
+	patrol.Points[nextPoint].Recorded = req.Status
+	order.Rounds++
+
+	if req.Status == "正常" {
+		order.Status = "已销项"
+		order.ClosedStep = patrol.Steps
+		patrol.Message = "复检通过，工单 " + order.ID + " 已销项"
+	} else {
+		order.Status = "处置中"
+		patrol.Message = "复检未通过（" + req.Status + "），工单 " + order.ID + " 重新进入处置"
+	}
+	pendingOrder = ""
+
+	if !advanceToNextGoal() {
+		finishPatrol()
+	}
 	writePatrolState(w)
 }
 
@@ -445,6 +652,8 @@ func main() {
 	http.HandleFunc("/api/patrol/start", startPatrolHandler)
 	http.HandleFunc("/api/patrol/step", stepPatrolHandler)
 	http.HandleFunc("/api/patrol/record", recordHandler)
+	http.HandleFunc("/api/patrol/order/resolve", resolveOrderHandler)
+	http.HandleFunc("/api/patrol/recheck", recheckHandler)
 	http.HandleFunc("/api/patrol/state", patrolStateHandler)
 	http.HandleFunc("/api/patrol/reset", patrolResetHandler)
 

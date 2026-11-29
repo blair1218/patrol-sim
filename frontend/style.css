@@ -169,3 +169,27 @@ body {
 .manual summary { cursor: pointer; display: flex; justify-content: space-between; }
 .manual summary span { color: #627f86; font-size: 10px; }
 .manual .controls { margin-top: 12px; }
+
+/* 隐患工单闭环 */
+.record-actions.recheck { border-color: rgba(88,166,255,.4); background: rgba(88,166,255,.06); }
+.record-actions.recheck .record-label { color: var(--accent); }
+.order-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.wo-chip { font-style: normal; font-size: 10px; padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,.06); }
+.wo-chip.active { color: var(--danger); background: rgba(251,113,133,.14); }
+.wo-chip.recheck { color: var(--accent); background: rgba(88,166,255,.14); }
+.wo-chip.done { color: var(--green); background: rgba(67,214,160,.14); }
+
+.workorders { display: grid; gap: 7px; }
+.wo { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 8px; background: #0c1c24; border-left: 3px solid #37515b; box-shadow: 0 4px 10px rgba(0,0,0,.1); }
+.wo div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wo strong { font-size: 12px; }
+.wo span { color: var(--muted); font-size: 11px; }
+.wo-right { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.wo-right em { font-style: normal; font-size: 11px; font-weight: 700; }
+.wo.active { border-left-color: var(--danger); }
+.wo.active em { color: var(--danger); }
+.wo.recheck { border-left-color: var(--accent); }
+.wo.recheck em { color: var(--accent); }
+.wo.done { border-left-color: var(--green); }
+.wo.done em { color: var(--green); }
+.wo-resolve { padding: 5px 10px; font-size: 11px; font-weight: 700; background: rgba(88,166,255,.14); border-color: rgba(88,166,255,.4); color: var(--accent); }

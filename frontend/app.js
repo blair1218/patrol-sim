@@ -6,11 +6,12 @@ campusImage.onload = () => renderAll();
 
 let mapData = { cols: 32, rows: 20, walls: [], targets: [], gate: { x: 22, y: 18 } };
 let robot = { x: 22, y: 19, facing: "左", status: "待机" };
-let patrol = { phase: "待命中", message: "", points: [], records: [], steps: 0, completed: 0, total: 3, route: [] };
+let patrol = { phase: "待命中", message: "", points: [], records: [], orders: [], steps: 0, completed: 0, total: 3, route: [] };
 let timer = null;
 
 const COLORS = { route: "#00e5ff", target: "#20d994", gate: "#ff9f43", robot: "#4aa8ff" };
 const RECORDED_COLORS = { "正常": "#43d6a0", "疑似异常": "#f6b756", "告警": "#fb7185" };
+const ORDER_COLORS = { "处置中": "#fb7185", "待复检": "#58a6ff", "已销项": "#43d6a0" };
 
 async function request(path, options = {}) {
   const res = await fetch(path, options);
@@ -135,20 +136,29 @@ function pointForTarget(name) {
   return patrol.points.find((point) => point.name === name);
 }
 
+function activeOrderFor(point) {
+  return (patrol.orders || []).find((order) => order.pointId === point.id && order.status !== "已销项");
+}
+
 function drawTargets() {
   mapData.targets.forEach((target) => {
     const point = pointForTarget(target.name);
+    const order = point ? activeOrderFor(point) : null;
     const done = point && point.status === "已记录";
     const pending = point && point.status === "待记录";
     const active = point && point.status === "巡查中";
-    const color = done && RECORDED_COLORS[point.recorded] ? RECORDED_COLORS[point.recorded]
+    let color = done && RECORDED_COLORS[point.recorded] ? RECORDED_COLORS[point.recorded]
       : done ? COLORS.target
       : pending || active ? COLORS.gate
       : "#8b5cf6";
-    const subtitle = done ? `${point.recorded} ✓`
+    let subtitle = done ? `${point.recorded} ✓`
       : pending ? "待记录"
       : active ? "巡查中"
       : "待巡查";
+    if (order) {
+      color = ORDER_COLORS[order.status];
+      subtitle = `工单${order.status}`;
+    }
     drawPin(target, color, target.name, subtitle);
   });
   drawPin(mapData.gate, COLORS.gate, "园区主门", "巡检入口");
@@ -209,6 +219,12 @@ function recordedClass(recorded) {
   return "";
 }
 
+function orderClass(status) {
+  if (status === "已销项") return "done";
+  if (status === "待复检") return "recheck";
+  return "active";
+}
+
 function renderPanel() {
   document.getElementById("pos-x").textContent = robot.x;
   document.getElementById("pos-y").textContent = robot.y;
@@ -220,14 +236,33 @@ function renderPanel() {
 
   const badge = document.getElementById("status-badge");
   badge.textContent = robot.status;
-  const moving = robot.status.includes("巡检") || robot.status.includes("主门");
+  const moving = robot.status.includes("巡检") || robot.status.includes("主门") || robot.status.includes("复检");
   badge.className = "badge" + (moving ? " moving" : robot.status === "受阻" ? " blocked" : "");
 
-  document.getElementById("points").innerHTML = patrol.points.map((point) => `
+  document.getElementById("points").innerHTML = patrol.points.map((point) => {
+    const order = activeOrderFor(point);
+    const statusText = point.status === "已记录" ? `${point.recorded} · 已记录` : point.status;
+    const orderChip = order ? `<em class="wo-chip ${orderClass(order.status)}">工单${order.status}</em>` : "";
+    return `
     <div class="order ${statusClass(point.status)}">
       <div><strong>${point.id}</strong><span>${point.name}</span></div>
-      <em class="${recordedClass(point.recorded)}">${point.status === "已记录" ? `${point.recorded} · 已记录` : point.status}</em>
-    </div>`).join("");
+      <div class="order-right"><em class="${recordedClass(point.recorded)}">${statusText}</em>${orderChip}</div>
+    </div>`;
+  }).join("");
+
+  const workorders = document.getElementById("workorders");
+  if (!patrol.orders || patrol.orders.length === 0) {
+    workorders.innerHTML = '<p class="muted">暂无工单，记录异常后自动开单。</p>';
+  } else {
+    workorders.innerHTML = patrol.orders.map((order) => `
+      <div class="wo ${orderClass(order.status)}">
+        <div><strong>${order.id}</strong><span>${order.pointName} · ${order.level}</span></div>
+        <div class="wo-right">
+          <em class="${orderClass(order.status)}">${order.status}</em>
+          ${order.status === "处置中" ? `<button class="btn wo-resolve" data-id="${order.id}">处置完成</button>` : ""}
+        </div>
+      </div>`).join("");
+  }
 
   const ledger = document.getElementById("ledger");
   if (patrol.records.length === 0) {
@@ -235,7 +270,7 @@ function renderPanel() {
   } else {
     ledger.innerHTML = patrol.records.map((record) => `
       <div class="ledger-row">
-        <span class="ledger-point">${record.point}</span>
+        <span class="ledger-point">${record.kind === "复检" ? "[复检] " : ""}${record.point}</span>
         <em class="${recordedClass(record.status)}">${record.status}</em>
         <span class="ledger-step">第 ${record.step} 格</span>
       </div>`).join("");
@@ -245,8 +280,9 @@ function renderPanel() {
   document.getElementById("start").disabled = !["待出发", "已暂停"].includes(patrol.phase);
   document.getElementById("start").textContent = patrol.phase === "已暂停" ? "继续巡查" : "② 开始巡查";
   document.getElementById("record-actions").style.display = patrol.phase === "待记录" ? "grid" : "none";
+  document.getElementById("recheck-actions").style.display = patrol.phase === "待复检" ? "grid" : "none";
   document.querySelectorAll(".controls button[data-dir]").forEach((button) => {
-    button.disabled = patrol.phase === "巡检中";
+    button.disabled = patrol.phase === "巡检中" || patrol.phase === "待复检";
   });
 }
 
@@ -302,6 +338,32 @@ document.querySelectorAll("#record-actions button[data-status]").forEach((button
       document.getElementById("message").textContent = err.message;
     }
   });
+});
+document.querySelectorAll("#recheck-actions button[data-recheck]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    try {
+      applyState(await request("/api/patrol/recheck", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: button.dataset.recheck }),
+      }));
+      startAnimation();
+    } catch (err) {
+      document.getElementById("message").textContent = err.message;
+    }
+  });
+});
+document.getElementById("workorders").addEventListener("click", async (event) => {
+  const button = event.target.closest(".wo-resolve");
+  if (!button) return;
+  try {
+    applyState(await request("/api/patrol/order/resolve", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: button.dataset.id }),
+    }));
+    startAnimation();
+  } catch (err) {
+    document.getElementById("message").textContent = err.message;
+  }
 });
 document.getElementById("reset").addEventListener("click", async () => {
   if (timer !== null) { clearTimeout(timer); timer = null; }

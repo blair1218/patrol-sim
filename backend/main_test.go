@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -28,6 +29,22 @@ func postRecord(status string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/patrol/record", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	recordHandler(w, req)
+	return w
+}
+
+func postResolve(id string) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(map[string]string{"id": id})
+	req := httptest.NewRequest(http.MethodPost, "/api/patrol/order/resolve", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	resolveOrderHandler(w, req)
+	return w
+}
+
+func postRecheck(status string) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(map[string]string{"status": status})
+	req := httptest.NewRequest(http.MethodPost, "/api/patrol/recheck", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	recheckHandler(w, req)
 	return w
 }
 
@@ -292,4 +309,197 @@ func abs(x int) int {
 		return -x
 	}
 	return x
+}
+
+// 步进巡检直到进入指定阶段。
+func stepUntilPhase(t *testing.T, target string) {
+	t.Helper()
+	for i := 0; i < 300 && patrol.Phase != target; i++ {
+		if patrol.Phase != "巡检中" {
+			break
+		}
+		postPatrol(stepPatrolHandler)
+	}
+	if patrol.Phase != target {
+		t.Fatalf("应进入阶段 %s，当前阶段: %s，提示: %s", target, patrol.Phase, patrol.Message)
+	}
+}
+
+// 记录异常后应自动开出处置中的工单。
+func TestAnomalyCreatesOrder(t *testing.T) {
+	resetPatrol()
+	beginAndStart()
+	stepUntilRecordPending(t)
+
+	if w := postRecord("告警"); w.Code != http.StatusOK {
+		t.Fatalf("记录告警应成功，实际 %d", w.Code)
+	}
+	if len(patrol.Orders) != 1 {
+		t.Fatalf("异常记录应自动开出 1 张工单，实际 %d", len(patrol.Orders))
+	}
+	order := patrol.Orders[0]
+	if order.Status != "处置中" || order.Level != "告警" || order.PointID != "P001" {
+		t.Fatalf("工单初始状态错误: %+v", order)
+	}
+	if order.ID != "W001" || order.CreatedStep != patrol.Steps {
+		t.Fatalf("工单编号或开单步数错误: %+v", order)
+	}
+}
+
+// 全闭环：异常开单 → 处置完成插队复检 → 复检通过销项 → 继续原路线直至完成。
+func TestOrderClosedLoop(t *testing.T) {
+	resetPatrol()
+	beginAndStart()
+	stepUntilRecordPending(t)
+
+	if w := postRecord("疑似异常"); w.Code != http.StatusOK {
+		t.Fatalf("记录疑似异常应成功，实际 %d", w.Code)
+	}
+
+	// 机器人正前往第二个点位时，保安确认处置完成。
+	if w := postResolve("W001"); w.Code != http.StatusOK {
+		t.Fatalf("确认处置应成功，实际 %d: %s", w.Code, w.Body.String())
+	}
+	if patrol.Orders[0].Status != "待复检" {
+		t.Fatalf("确认处置后工单应为待复检: %+v", patrol.Orders[0])
+	}
+
+	// 到达第二个点位正常记录，随后机器人应改道前往复检。
+	stepUntilPhase(t, "待记录")
+	if patrol.Points[1].Name != "设备间（北区）" {
+		t.Fatalf("应先按原计划到达设备间: %+v", patrol.Points[1])
+	}
+	if w := postRecord("正常"); w.Code != http.StatusOK {
+		t.Fatalf("记录正常应成功，实际 %d", w.Code)
+	}
+	stepUntilPhase(t, "待复检")
+	if patrol.Message == "" || !strings.Contains(patrol.Message, "消防通道") {
+		t.Fatalf("复检到达提示应指向异常点位，实际: %s", patrol.Message)
+	}
+
+	// 复检通过：工单销项，记录台账出现复检条目。
+	if w := postRecheck("正常"); w.Code != http.StatusOK {
+		t.Fatalf("复检通过应成功，实际 %d: %s", w.Code, w.Body.String())
+	}
+	if patrol.Orders[0].Status != "已销项" || patrol.Orders[0].ClosedStep != patrol.Steps {
+		t.Fatalf("复检通过后应销项: %+v", patrol.Orders[0])
+	}
+
+	// 继续走完剩余路线（停车场出入口）。
+	stepUntilPhase(t, "待记录")
+	if patrol.Points[2].Name != "停车场出入口" {
+		t.Fatalf("销项后应继续前往停车场出入口: %+v", patrol.Points[2])
+	}
+	if w := postRecord("正常"); w.Code != http.StatusOK {
+		t.Fatalf("记录正常应成功，实际 %d", w.Code)
+	}
+	if patrol.Phase != "巡检完成" {
+		t.Fatalf("全部销项后应完成班次，当前: %s", patrol.Phase)
+	}
+	recheckCount := 0
+	for _, record := range patrol.Records {
+		if record.Kind == "复检" {
+			recheckCount++
+		}
+	}
+	if recheckCount != 1 {
+		t.Fatalf("台账应有 1 条复检记录，实际 %d", recheckCount)
+	}
+}
+
+// 复检不通过：工单应重新进入处置，班次仍能继续完成。
+func TestRecheckReopenOrder(t *testing.T) {
+	resetPatrol()
+	beginAndStart()
+	stepUntilRecordPending(t)
+
+	postRecord("告警")
+	postResolve("W001")
+	stepUntilPhase(t, "待记录")
+	postRecord("正常")
+	stepUntilPhase(t, "待复检")
+
+	if w := postRecheck("疑似异常"); w.Code != http.StatusOK {
+		t.Fatalf("复检记录应成功，实际 %d", w.Code)
+	}
+	if patrol.Orders[0].Status != "处置中" {
+		t.Fatalf("复检未通过应重新处置: %+v", patrol.Orders[0])
+	}
+	if patrol.Orders[0].Rounds != 1 {
+		t.Fatalf("复检轮次应记为 1，实际 %d", patrol.Orders[0].Rounds)
+	}
+
+	// 剩余路线照常走完，班次完成但如实提示有未销项工单。
+	stepUntilPhase(t, "待记录")
+	if w := postRecord("正常"); w.Code != http.StatusOK {
+		t.Fatalf("记录正常应成功，实际 %d", w.Code)
+	}
+	if patrol.Phase != "巡检完成" {
+		t.Fatalf("有未销项工单也应完成班次，当前: %s", patrol.Phase)
+	}
+	if !strings.Contains(patrol.Message, "未销项") {
+		t.Fatalf("完成提示应说明未销项数量，实际: %s", patrol.Message)
+	}
+}
+
+// 巡检完成后确认处置，机器人应重新出发完成复检。
+func TestResolveAfterCompletion(t *testing.T) {
+	resetPatrol()
+	beginAndStart()
+
+	// 全程正常记录走完班次，但手工制造一张工单后再处置。
+	stepUntilRecordPending(t)
+	postRecord("告警")
+	stepUntilPhase(t, "待记录")
+	postRecord("正常")
+	stepUntilPhase(t, "待记录")
+	postRecord("正常")
+	if patrol.Phase != "巡检完成" {
+		t.Fatalf("应完成班次，当前: %s", patrol.Phase)
+	}
+
+	if w := postResolve("W001"); w.Code != http.StatusOK {
+		t.Fatalf("完成后确认处置应成功，实际 %d: %s", w.Code, w.Body.String())
+	}
+	if patrol.Phase != "巡检中" {
+		t.Fatalf("确认处置后机器人应重新出发，当前: %s", patrol.Phase)
+	}
+	stepUntilPhase(t, "待复检")
+	if w := postRecheck("正常"); w.Code != http.StatusOK {
+		t.Fatalf("复检通过应成功，实际 %d", w.Code)
+	}
+	if patrol.Orders[0].Status != "已销项" || patrol.Phase != "巡检完成" {
+		t.Fatalf("复检后应销项并再次完成: %+v 阶段 %s", patrol.Orders[0], patrol.Phase)
+	}
+}
+
+// 工单操作的状态校验：不存在的工单 404，重复确认 409，复检状态非法 400。
+func TestOrderValidation(t *testing.T) {
+	resetPatrol()
+	beginAndStart()
+	stepUntilRecordPending(t)
+	postRecord("告警")
+
+	if w := postResolve("W999"); w.Code != http.StatusNotFound {
+		t.Fatalf("不存在工单应返回 404，实际 %d", w.Code)
+	}
+	if w := postResolve("W001"); w.Code != http.StatusOK {
+		t.Fatalf("首次确认应成功，实际 %d", w.Code)
+	}
+	if w := postResolve("W001"); w.Code != http.StatusConflict {
+		t.Fatalf("重复确认应返回 409，实际 %d", w.Code)
+	}
+
+	stepUntilPhase(t, "待记录")
+	postRecord("正常")
+	stepUntilPhase(t, "待复检")
+	if w := postRecheck("人已离开"); w.Code != http.StatusBadRequest {
+		t.Fatalf("非法复核结果应返回 400，实际 %d", w.Code)
+	}
+	if w := postRecord("正常"); w.Code != http.StatusConflict {
+		t.Fatalf("待复检阶段不允许普通点位记录，应返回 409，实际 %d", w.Code)
+	}
+	if w := postRecheck("正常"); w.Code != http.StatusOK {
+		t.Fatalf("合法复核应成功，实际 %d", w.Code)
+	}
 }

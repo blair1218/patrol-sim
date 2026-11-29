@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>园区安防巡检 · 机器人仿真</title>
-  <link rel="stylesheet" href="style.css?v=15" />
+  <link rel="stylesheet" href="style.css?v=16" />
 </head>
 <body>
   <header class="topbar">
@@ -12,7 +12,7 @@
       <span class="brand-mark">巡</span>
       <div>
         <h1>园区安防巡检</h1>
-        <p class="subtitle">固定路线巡查 · 点位状态记录留痕</p>
+        <p class="subtitle">固定路线巡查 · 隐患工单处置闭环</p>
       </div>
     </div>
     <span class="tag">二维仿真 · 以产业园区安防巡检为例</span>
@@ -64,6 +64,11 @@
           <button class="btn rec-warn" data-status="疑似异常">疑似异常</button>
           <button class="btn rec-alert" data-status="告警">告警</button>
         </div>
+        <div id="recheck-actions" class="record-actions recheck" style="display:none">
+          <span class="record-label">到达隐患点位，请复核处置结果：</span>
+          <button class="btn rec-normal" data-recheck="正常">复检通过，销项</button>
+          <button class="btn rec-alert" data-recheck="告警">仍有异常，重新处置</button>
+        </div>
         <button id="start" class="btn start-btn" disabled>② 开始巡查</button>
         <button id="reset" class="btn reset-btn">重置演示</button>
         <p id="message" class="message">正在读取巡检状态…</p>
@@ -86,6 +91,11 @@
       </section>
 
       <section class="panel-block">
+        <h3>隐患工单</h3>
+        <div id="workorders" class="workorders"><p class="muted">暂无工单，记录异常后自动开单。</p></div>
+      </section>
+
+      <section class="panel-block">
         <h3>巡检台账</h3>
         <div id="ledger" class="ledger"><p class="muted">暂无记录，完成巡查后自动生成。</p></div>
       </section>
@@ -101,6 +111,6 @@
     </aside>
   </main>
 
-  <script src="app.js?v=15"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>
