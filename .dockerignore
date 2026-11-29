@@ -1,0 +1,26 @@
+# 编译与运行产物
+backend/backend.exe
+backend/*.exe
+backend/*.out
+backend/*.test
+
+# 依赖与临时文件
+vendor/
+node_modules/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 本地调试预览和裁剪图，不进入镜像
+docs/*preview*.png
+docs/*crop.png
+docs/*grid.png
+docs/route-on-annotation.png
+docs/道路校准图.png
+docs/道路校准图.jpg
+
+# 环境变量与密钥
+.env
+.env.*
+!.env.example

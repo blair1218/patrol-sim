@@ -402,5 +402,10 @@ func main() {
 	if _, err := os.Stat(frontendDir); err == nil {
 		http.Handle("/", http.FileServer(http.Dir(frontendDir)))
 	}
-	http.ListenAndServe(":8080", nil)
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	http.ListenAndServe(":"+port, nil)
 }

@@ -32,8 +32,8 @@
 - 后端：Go 标准库 `net/http`；
 - 状态：内存保存，重启后复位；
 - 数据库：当前版本不需要；
-- CI：已配置 GitHub Actions，待远程仓库实际运行验证；
-- Docker：后续补充。
+- CI：已配置 GitHub Actions，待远程仓库推送后实际运行验证；
+- Docker：已提供多阶段 Dockerfile，本地 `linux/amd64` 镜像构建和容器启动已验证；公网 GHCR 镜像待后续发布。
 
 ## 主要接口
 
@@ -66,7 +66,14 @@ cd backend
 go test -v ./...
 ```
 
-当前 13 项测试覆盖移动、边界、非法指令、BFS 路径、避开运动场、海智海信和海和楼楼群、完整配送流程、自动配送锁定和地图数据等。
+本地 Docker 验证：
+
+```powershell
+docker build --platform linux/amd64 -t patrol-sim:local .
+docker run --rm -p 8081:8080 patrol-sim:local
+```
+
+浏览器打开 `http://127.0.0.1:8081/`。当前 13 项测试覆盖移动、边界、非法指令、BFS 路径、避开运动场、海智海信和海和楼楼群、完整配送流程、自动配送锁定和地图数据等。
 
 ## 项目边界
 
@@ -95,5 +102,5 @@ patrol-sim/
 
 - 建立远程仓库与规范分支流程；
 - 推送后在 GitHub Actions 验证 CI；
-- 添加 Dockerfile，构建并验证 `linux/amd64` 镜像；
+- 发布公开 GHCR 镜像，记录 `linux/amd64` 镜像与 SHA256 摘要；
 - 按培训班要求完成部署材料与在线演示。
