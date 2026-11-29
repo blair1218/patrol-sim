@@ -28,3 +28,6 @@ docs/*grid.png
 docs/route-on-annotation.png
 docs/道路校准图.png
 docs/道路校准图.jpg
+
+# 编辑器/构建产生的临时副本
+*.exe~
