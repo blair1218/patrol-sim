@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+
+      - name: 检查 Go 格式
+        working-directory: backend
+        shell: bash
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf '以下文件需要 gofmt：\n%s\n' "$unformatted"
+            exit 1
+          fi
+
+      - name: 编译后端
+        working-directory: backend
+        run: go build ./...
+
+      - name: 运行后端测试
+        working-directory: backend
+        run: go test -v ./...
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 检查前端 JavaScript 语法
+        run: node --check frontend/app.js
