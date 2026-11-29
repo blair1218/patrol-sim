@@ -28,40 +28,44 @@ type moveRequest struct {
 	Dir string `json:"dir"`
 }
 
+type recordRequest struct {
+	Status string `json:"status"`
+}
+
 type cell struct {
 	X int `json:"x"`
 	Y int `json:"y"`
 }
 
-type dormPoint struct {
+type patrolPointDef struct {
 	Name string `json:"name"`
 	X    int    `json:"x"`
 	Y    int    `json:"y"`
 }
 
 type mapResponse struct {
-	Cols    int         `json:"cols"`
-	Rows    int         `json:"rows"`
-	Walls   []cell      `json:"walls"`
-	Targets []dormPoint `json:"targets"`
-	Gate    cell        `json:"gate"`
-	Start   cell        `json:"start"`
+	Cols    int              `json:"cols"`
+	Rows    int              `json:"rows"`
+	Walls   []cell           `json:"walls"`
+	Targets []patrolPointDef `json:"targets"`
+	Gate    cell             `json:"gate"`
+	Start   cell             `json:"start"`
 }
 
-// 校园原图上的道路被抽象成隐藏网格；前端只显示原图，不显示这些格子。
+// 园区导览图上的巡检道路被抽象成隐藏网格；前端只显示导览图，不显示这些格子。
 var roadCells = buildRoadCells()
 
 func buildRoadCells() map[cell]bool {
 	roads := make(map[cell]bool)
 	segments := [][2]cell{
-		{{X: 22, Y: 19}, {X: 22, Y: 18}}, // 唯一入口：图书馆前方大门
-		{{X: 22, Y: 18}, {X: 16, Y: 18}}, // 接驳路至景行路
-		{{X: 16, Y: 18}, {X: 16, Y: 10}}, // 景行路
+		{{X: 22, Y: 19}, {X: 22, Y: 18}}, // 唯一入口：园区主门
+		{{X: 22, Y: 18}, {X: 16, Y: 18}}, // 主门至园区环路
+		{{X: 16, Y: 18}, {X: 16, Y: 10}}, // 园区环路
 		{{X: 16, Y: 10}, {X: 8, Y: 10}},  // 中部横向道路
-		{{X: 8, Y: 10}, {X: 8, Y: 5}},    // 知行路：沿楼群西侧黄线，避开海智、海信
-		{{X: 8, Y: 8}, {X: 6, Y: 8}},     // 海和楼北侧道路
-		{{X: 6, Y: 8}, {X: 6, Y: 6}},     // 宿舍区内纵向道路
-		{{X: 18, Y: 19}, {X: 23, Y: 19}}, // 校外待命区
+		{{X: 8, Y: 10}, {X: 8, Y: 5}},    // 西侧纵向道路：沿楼群西侧，避开东侧楼群
+		{{X: 8, Y: 8}, {X: 6, Y: 8}},     // 楼群北侧道路
+		{{X: 6, Y: 8}, {X: 6, Y: 6}},     // 楼群区内纵向道路
+		{{X: 18, Y: 19}, {X: 23, Y: 19}}, // 机器人待命区
 	}
 	for _, segment := range segments {
 		a, b := segment[0], segment[1]
@@ -87,10 +91,10 @@ func buildRoadCells() map[cell]bool {
 	return roads
 }
 
-var dorms = []dormPoint{
-	{Name: "海富宿舍", X: 6, Y: 8},
-	{Name: "海强宿舍", X: 6, Y: 6},
-	{Name: "海德宿舍", X: 8, Y: 5},
+var patrolPoints = []patrolPointDef{
+	{Name: "消防通道（东区）", X: 6, Y: 8},
+	{Name: "设备间（北区）", X: 6, Y: 6},
+	{Name: "停车场出入口", X: 8, Y: 5},
 }
 
 var (
@@ -98,26 +102,41 @@ var (
 	startCell = cell{X: 22, Y: 19}
 )
 
-type deliveryOrder struct {
-	ID     string `json:"id"`
-	Dorm   string `json:"dorm"`
-	Status string `json:"status"`
+// 允许记录的模拟点位状态；不接入真实摄像头识别。
+var allowedRecordStatuses = map[string]bool{
+	"正常":   true,
+	"疑似异常": true,
+	"告警":   true,
 }
 
-type deliveryState struct {
-	Phase     string          `json:"phase"`
-	Message   string          `json:"message"`
-	Orders    []deliveryOrder `json:"orders"`
-	Steps     int             `json:"steps"`
-	Completed int             `json:"completed"`
-	Total     int             `json:"total"`
-	Route     []cell          `json:"route"`
+type pointState struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Status   string `json:"status"`
+	Recorded string `json:"recorded"`
+}
+
+type patrolRecord struct {
+	Point  string `json:"point"`
+	Status string `json:"status"`
+	Step   int    `json:"step"`
+}
+
+type patrolState struct {
+	Phase     string         `json:"phase"`
+	Message   string         `json:"message"`
+	Points    []pointState   `json:"points"`
+	Records   []patrolRecord `json:"records"`
+	Steps     int            `json:"steps"`
+	Completed int            `json:"completed"`
+	Total     int            `json:"total"`
+	Route     []cell         `json:"route"`
 }
 
 var robot = initialRobot()
-var delivery = initialDelivery()
+var patrol = initialPatrol()
 
-// 以下三个字段是当前配送任务的内部进度，不直接暴露给前端。
+// 以下三个字段是当前巡检任务的内部进度，不直接暴露给前端。
 var route []cell
 var stage string
 var current int
@@ -126,23 +145,24 @@ func initialRobot() robotResponse {
 	return robotResponse{X: startCell.X, Y: startCell.Y, Facing: "左", Status: "待机"}
 }
 
-func initialDelivery() deliveryState {
-	return deliveryState{
-		Phase:   "等待人工接驳",
-		Message: "等待人工将友谊便利店的快递送到图书馆前方校门",
-		Orders: []deliveryOrder{
-			{ID: "YD001", Dorm: dorms[0].Name, Status: "待接驳"},
-			{ID: "YD002", Dorm: dorms[1].Name, Status: "待接驳"},
-			{ID: "YD003", Dorm: dorms[2].Name, Status: "待接驳"},
+func initialPatrol() patrolState {
+	return patrolState{
+		Phase:   "待命中",
+		Message: "等待管理员确认开始巡检班次",
+		Points: []pointState{
+			{ID: "P001", Name: patrolPoints[0].Name, Status: "待巡查", Recorded: "-"},
+			{ID: "P002", Name: patrolPoints[1].Name, Status: "待巡查", Recorded: "-"},
+			{ID: "P003", Name: patrolPoints[2].Name, Status: "待巡查", Recorded: "-"},
 		},
-		Total: len(dorms),
-		Route: []cell{},
+		Records: []patrolRecord{},
+		Total:   len(patrolPoints),
+		Route:   []cell{},
 	}
 }
 
-func resetDelivery() {
+func resetPatrol() {
 	robot = initialRobot()
-	delivery = initialDelivery()
+	patrol = initialPatrol()
 	route = []cell{}
 	stage = ""
 	current = 0
@@ -153,12 +173,12 @@ func writeJSON(w http.ResponseWriter, value interface{}) {
 	json.NewEncoder(w).Encode(value)
 }
 
-func writeDeliveryState(w http.ResponseWriter) {
-	writeJSON(w, map[string]interface{}{"robot": robot, "delivery": delivery})
+func writePatrolState(w http.ResponseWriter) {
+	writeJSON(w, map[string]interface{}{"robot": robot, "patrol": patrol})
 }
 
 func syncRoute() {
-	delivery.Route = append([]cell{}, route...)
+	patrol.Route = append([]cell{}, route...)
 }
 
 func isWall(x, y int) bool {
@@ -201,8 +221,8 @@ func bfsPath(start, goal cell) ([]cell, bool) {
 func planRoute(goal cell) bool {
 	path, ok := bfsPath(cell{X: robot.X, Y: robot.Y}, goal)
 	if !ok {
-		delivery.Phase = "异常"
-		delivery.Message = "目标点不可达，配送已停止"
+		patrol.Phase = "异常"
+		patrol.Message = "目标点位不可达，巡检已停止"
 		robot.Status = "受阻"
 		route = []cell{}
 		syncRoute()
@@ -228,38 +248,28 @@ func faceAndMove(next cell) {
 	robot.Y = next.Y
 }
 
-// handleArrival 处理到达接驳点或宿舍楼下后的状态流转。
+// handleArrival 处理到达园区主门或巡检点位后的状态流转。
 func handleArrival() {
-	if stage == "toGate" {
-		stage = "toDorm"
+	if stage == "toEntry" {
+		stage = "toPoint"
 		current = 0
-		delivery.Orders[current].Status = "配送中"
-		delivery.Message = "已进入图书馆前方校门并取件，前往" + dorms[current].Name
-		robot.Status = "配送中"
-		planRoute(cell{X: dorms[current].X, Y: dorms[current].Y})
+		patrol.Points[current].Status = "巡查中"
+		patrol.Message = "已进入园区主门，前往" + patrolPoints[current].Name
+		robot.Status = "巡检中"
+		planRoute(cell{X: patrolPoints[current].X, Y: patrolPoints[current].Y})
 		return
 	}
 
-	delivery.Orders[current].Status = "已送达"
-	delivery.Completed++
-	if current+1 >= len(dorms) {
-		delivery.Phase = "已完成"
-		delivery.Message = "全部快递已送达宿舍楼下"
-		robot.Status = "配送完成"
-		route = []cell{}
-		syncRoute()
-		return
-	}
-
-	current++
-	delivery.Orders[current].Status = "配送中"
-	delivery.Message = "继续前往" + dorms[current].Name
-	robot.Status = "配送中"
-	planRoute(cell{X: dorms[current].X, Y: dorms[current].Y})
+	patrol.Points[current].Status = "待记录"
+	patrol.Phase = "待记录"
+	patrol.Message = "已到达" + patrol.Points[current].Name + "，请记录点位状态"
+	robot.Status = "记录中"
+	route = []cell{}
+	syncRoute()
 }
 
 func mapHandler(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, mapResponse{Cols: mapCols, Rows: mapRows, Walls: []cell{}, Targets: dorms, Gate: gateCell, Start: startCell})
+	writeJSON(w, mapResponse{Cols: mapCols, Rows: mapRows, Walls: []cell{}, Targets: patrolPoints, Gate: gateCell, Start: startCell})
 }
 
 func robotHandler(w http.ResponseWriter, r *http.Request) {
@@ -267,8 +277,8 @@ func robotHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func moveHandler(w http.ResponseWriter, r *http.Request) {
-	if delivery.Phase == "配送中" {
-		http.Error(w, "自动配送期间不能手动移动", http.StatusConflict)
+	if patrol.Phase == "巡检中" {
+		http.Error(w, "自动巡检期间不能手动移动", http.StatusConflict)
 		return
 	}
 	var req moveRequest
@@ -305,81 +315,120 @@ func moveHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func stopHandler(w http.ResponseWriter, r *http.Request) {
-	if delivery.Phase == "配送中" {
-		delivery.Phase = "已暂停"
-		delivery.Message = "配送已暂停，可点击继续配送"
+	if patrol.Phase == "巡检中" {
+		patrol.Phase = "已暂停"
+		patrol.Message = "巡检已暂停，可点击继续巡查"
 	}
 	robot.Status = "待机"
-	writeDeliveryState(w)
+	writePatrolState(w)
 }
 
-// arriveHandler 只模拟人工交接，不让机器人驶出校园。
-func arriveHandler(w http.ResponseWriter, r *http.Request) {
-	if delivery.Phase != "等待人工接驳" {
-		writeDeliveryState(w)
-		return
+// beginHandler 模拟管理员确认开始班次，不让机器人自行出勤。
+func beginHandler(w http.ResponseWriter, r *http.Request) {
+	if patrol.Phase == "待命中" {
+		patrol.Phase = "待出发"
+		patrol.Message = "班次已确认，机器人可以出发巡查"
 	}
-	for i := range delivery.Orders {
-		delivery.Orders[i].Status = "待配送"
-	}
-	delivery.Phase = "待取件"
-	delivery.Message = "快递已到达图书馆前方校门，可以开始校内配送"
-	writeDeliveryState(w)
+	writePatrolState(w)
 }
 
-func startDeliveryHandler(w http.ResponseWriter, r *http.Request) {
-	switch delivery.Phase {
-	case "等待人工接驳":
-		delivery.Message = "请先确认人工已将快递送到校园门口"
-	case "待取件":
-		delivery.Phase = "配送中"
-		stage = "toGate"
+func startPatrolHandler(w http.ResponseWriter, r *http.Request) {
+	switch patrol.Phase {
+	case "待命中":
+		patrol.Message = "请先确认巡检班次已开始"
+	case "待出发":
+		patrol.Phase = "巡检中"
+		stage = "toEntry"
 		current = 0
-		robot.Status = "前往取件"
-		delivery.Message = "正在前往校园门口取件"
+		robot.Status = "前往主门"
+		patrol.Message = "正在前往园区主门"
 		planRoute(gateCell)
 	case "已暂停":
-		delivery.Phase = "配送中"
-		robot.Status = "配送中"
-		delivery.Message = "继续校内配送"
+		patrol.Phase = "巡检中"
+		robot.Status = "巡检中"
+		patrol.Message = "继续园区巡查"
 	}
-	writeDeliveryState(w)
+	writePatrolState(w)
 }
 
-// stepDeliveryHandler 每次最多前进一格，前端通过连续调用形成动画。
-func stepDeliveryHandler(w http.ResponseWriter, r *http.Request) {
-	if delivery.Phase != "配送中" {
-		writeDeliveryState(w)
+// stepPatrolHandler 每次最多前进一格，前端通过连续调用形成动画。
+func stepPatrolHandler(w http.ResponseWriter, r *http.Request) {
+	if patrol.Phase != "巡检中" {
+		writePatrolState(w)
 		return
 	}
 	if len(route) <= 1 {
 		handleArrival()
-		writeDeliveryState(w)
+		writePatrolState(w)
 		return
 	}
 
 	faceAndMove(route[1])
 	route = route[1:]
-	delivery.Steps++
-	if stage == "toGate" {
-		robot.Status = "前往取件"
+	patrol.Steps++
+	if stage == "toEntry" {
+		robot.Status = "前往主门"
 	} else {
-		robot.Status = "配送中"
+		robot.Status = "巡检中"
 	}
 	syncRoute()
 	if len(route) == 1 {
 		handleArrival()
 	}
-	writeDeliveryState(w)
+	writePatrolState(w)
 }
 
-func deliveryStateHandler(w http.ResponseWriter, r *http.Request) {
-	writeDeliveryState(w)
+// recordHandler 在到达点位后写入模拟状态记录；不承诺真实识别结果。
+func recordHandler(w http.ResponseWriter, r *http.Request) {
+	if patrol.Phase != "待记录" {
+		http.Error(w, "当前没有待记录的点位", http.StatusConflict)
+		return
+	}
+	var req recordRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
+		return
+	}
+	if !allowedRecordStatuses[req.Status] {
+		http.Error(w, "点位状态只能是 正常/疑似异常/告警", http.StatusBadRequest)
+		return
+	}
+
+	patrol.Points[current].Status = "已记录"
+	patrol.Points[current].Recorded = req.Status
+	patrol.Records = append(patrol.Records, patrolRecord{
+		Point:  patrol.Points[current].Name,
+		Status: req.Status,
+		Step:   patrol.Steps,
+	})
+	patrol.Completed++
+
+	if current+1 >= len(patrolPoints) {
+		patrol.Phase = "巡检完成"
+		patrol.Message = "全部点位已记录，巡检台账已生成"
+		robot.Status = "巡检完成"
+		route = []cell{}
+		syncRoute()
+		writePatrolState(w)
+		return
+	}
+
+	current++
+	patrol.Points[current].Status = "巡查中"
+	patrol.Phase = "巡检中"
+	patrol.Message = "继续前往" + patrol.Points[current].Name
+	robot.Status = "巡检中"
+	planRoute(cell{X: patrolPoints[current].X, Y: patrolPoints[current].Y})
+	writePatrolState(w)
 }
 
-func deliveryResetHandler(w http.ResponseWriter, r *http.Request) {
-	resetDelivery()
-	writeDeliveryState(w)
+func patrolStateHandler(w http.ResponseWriter, r *http.Request) {
+	writePatrolState(w)
+}
+
+func patrolResetHandler(w http.ResponseWriter, r *http.Request) {
+	resetPatrol()
+	writePatrolState(w)
 }
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {
@@ -392,11 +441,12 @@ func main() {
 	http.HandleFunc("/api/robot/move", moveHandler)
 	http.HandleFunc("/api/robot/stop", stopHandler)
 	http.HandleFunc("/api/map", mapHandler)
-	http.HandleFunc("/api/delivery/arrive", arriveHandler)
-	http.HandleFunc("/api/delivery/start", startDeliveryHandler)
-	http.HandleFunc("/api/delivery/step", stepDeliveryHandler)
-	http.HandleFunc("/api/delivery/state", deliveryStateHandler)
-	http.HandleFunc("/api/delivery/reset", deliveryResetHandler)
+	http.HandleFunc("/api/patrol/begin", beginHandler)
+	http.HandleFunc("/api/patrol/start", startPatrolHandler)
+	http.HandleFunc("/api/patrol/step", stepPatrolHandler)
+	http.HandleFunc("/api/patrol/record", recordHandler)
+	http.HandleFunc("/api/patrol/state", patrolStateHandler)
+	http.HandleFunc("/api/patrol/reset", patrolResetHandler)
 
 	frontendDir := filepath.Join("..", "frontend")
 	if _, err := os.Stat(frontendDir); err == nil {
