@@ -1,0 +1,22 @@
+# 编译产物（可用 go build 重新生成，不进版本库）
+backend/backend.exe
+backend/*.exe
+
+# 测试/构建输出
+*.out
+*.test
+
+# 环境变量与密钥（真实配置留本地，只提交示例）
+.env
+.env.*
+!.env.example
+
+# 编辑器与系统临时文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 依赖目录（如以后引入）
+vendor/
+node_modules/

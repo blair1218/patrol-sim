@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<!-- 校园实验室夜间巡检 · 机器人仿真 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>校园实验室夜间巡检</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark"></span>
+      <div>
+        <h1>校园实验室 · 夜间巡检</h1>
+        <p class="subtitle">机器人自主巡检仿真系统</p>
+      </div>
+    </div>
+    <span class="tag">二维仿真 · 巡检机器人</span>
+  </header>
+
+  <div class="layout">
+    <!-- 地图区 -->
+    <section class="map-card">
+      <div class="map-head">
+        <span>实验室平面图</span>
+        <span class="legend">
+          <i class="dot wall"></i>墙体
+          <i class="dot target"></i>巡检点
+          <i class="dot robot"></i>机器人
+        </span>
+      </div>
+      <canvas id="map" width="480" height="480"></canvas>
+    </section>
+
+    <!-- 任务面板 -->
+    <aside class="panel">
+      <div class="panel-block">
+        <h2>巡检任务</h2>
+        <p class="muted">沿走廊逐个检查实验室设备状态</p>
+      </div>
+
+      <div class="panel-block status-block">
+        <span class="label">当前状态</span>
+        <span id="status-badge" class="badge">待机</span>
+      </div>
+
+      <div class="panel-block">
+        <h3>位置与朝向</h3>
+        <div class="kv"><span>坐标</span><strong>第 <span id="pos-x">-</span> 列，第 <span id="pos-y">-</span> 行</strong></div>
+        <div class="kv"><span>朝向</span><strong id="facing">-</strong></div>
+      </div>
+
+      <div class="panel-block">
+        <h3>巡检点</h3>
+        <div id="targets" class="targets"></div>
+      </div>
+
+      <p class="hint" id="health">后端：未连接</p>
+    </aside>
+  </div>
+
+  <!-- 控制区 -->
+  <div class="controls">
+    <div class="dpad">
+      <button data-dir="up" class="btn dir-up">上</button>
+      <button data-dir="left" class="btn dir-left">左</button>
+      <button data-dir="down" class="btn dir-down">下</button>
+      <button data-dir="right" class="btn dir-right">右</button>
+    </div>
+    <button id="stop" class="btn stop">停止</button>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
