@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>园区安防巡检 · 机器人仿真</title>
-  <link rel="stylesheet" href="style.css?v=16" />
+  <title>校园安防巡检 · 机器人仿真</title>
+  <link rel="stylesheet" href="style.css?v=17" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">巡</span>
       <div>
-        <h1>园区安防巡检</h1>
+        <h1>校园安防巡检</h1>
         <p class="subtitle">固定路线巡查 · 隐患工单处置闭环</p>
       </div>
     </div>
-    <span class="tag">二维仿真 · 以产业园区安防巡检为例</span>
+    <span class="tag">二维仿真 · 以高校校园安防巡检为例</span>
   </header>
 
   <main class="layout">
@@ -23,17 +23,17 @@
       <div class="handoff">
         <div><small>班次起点</small><strong>机器人待命区</strong></div>
         <span class="handoff-arrow">管理员确认班次 →</span>
-        <div><small>巡检入口</small><strong>园区主门</strong></div>
+        <div><small>巡检入口</small><strong>校园主门</strong></div>
       </div>
       <div class="map-head">
-        <span>抽象园区导览图 · 原图路线覆盖</span>
+        <span>抽象校园导览图 · 原图路线覆盖</span>
         <span class="legend"><i class="dot target"></i>巡检点位 <i class="dot gate"></i>园区主门 <i class="dot robot"></i>立体机器人</span>
       </div>
       <div class="map-wrap">
         <canvas id="map" width="900" height="572"></canvas>
         <span class="view-badge">立体园区 · 2.5D</span>
       </div>
-      <p class="map-note">基于抽象园区导览图进行路线仿真，不作为精确测绘或真实导航使用。</p>
+      <p class="map-note">基于高校校园导览图进行路线仿真，不作为精确测绘或真实导航使用。</p>
 
       <details class="manual">
         <summary>手动调试 <span>自动巡检期间锁定</span></summary>
@@ -52,7 +52,7 @@
     <aside class="panel">
       <section class="panel-block task-head">
         <span class="eyebrow">PATROL TASK</span>
-        <h2>园区安防巡检班次</h2>
+        <h2>校园安防巡检班次</h2>
         <p class="muted">先确认班次开始，再启动机器人沿固定路线巡查并逐点记录状态。</p>
       </section>
 
@@ -100,6 +100,11 @@
         <div id="ledger" class="ledger"><p class="muted">暂无记录，完成巡查后自动生成。</p></div>
       </section>
 
+      <section class="panel-block">
+        <h3>历史班次（落盘归档）</h3>
+        <div id="shifts" class="shifts"><p class="muted">暂无历史班次。</p></div>
+      </section>
+
       <section class="panel-block position">
         <h3>实时位置</h3>
         <div class="kv"><span>坐标</span><strong>(<span id="pos-x">-</span>, <span id="pos-y">-</span>)</strong></div>
@@ -111,6 +116,6 @@
     </aside>
   </main>
 
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>

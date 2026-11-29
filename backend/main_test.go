@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -301,6 +303,56 @@ func TestMap(t *testing.T) {
 	}
 	if m.Gate != gateCell || m.Start != startCell {
 		t.Fatalf("主门或待命点不符: %+v", m)
+	}
+}
+
+// 完成班次后台账应落盘，重启（重置内存）后仍可通过接口查询历史班次。
+func TestShiftPersistence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATROL_DATA_DIR", dir)
+
+	resetPatrol()
+	beginAndStart()
+	for i := 0; i < 500 && patrol.Phase != "巡检完成"; i++ {
+		switch patrol.Phase {
+		case "巡检中":
+			postPatrol(stepPatrolHandler)
+		case "待记录":
+			postRecord("正常")
+		}
+	}
+	if patrol.Phase != "巡检完成" {
+		t.Fatalf("班次应完成，当前阶段: %s", patrol.Phase)
+	}
+
+	content, err := os.ReadFile(filepath.Join(dir, "shifts.json"))
+	if err != nil {
+		t.Fatalf("班次档案应写入 shifts.json: %v", err)
+	}
+	var shifts []shiftArchive
+	if err := json.Unmarshal(content, &shifts); err != nil {
+		t.Fatalf("班次档案不是合法 JSON: %v", err)
+	}
+	if len(shifts) != 1 {
+		t.Fatalf("应归档 1 次班次，实际 %d", len(shifts))
+	}
+	if shifts[0].Completed != len(patrolPoints) || shifts[0].Steps == 0 || shifts[0].FinishedAt == "" {
+		t.Fatalf("班次档案字段不完整: %+v", shifts[0])
+	}
+
+	// 模拟重启：重置内存后历史班次仍可查询。
+	resetPatrol()
+	req := httptest.NewRequest(http.MethodGet, "/api/patrol/shifts", nil)
+	w := httptest.NewRecorder()
+	shiftsHandler(w, req)
+	var resp struct {
+		Shifts []shiftArchive `json:"shifts"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("历史班次接口返回不合法: %v", err)
+	}
+	if len(resp.Shifts) != 1 || resp.Shifts[0].Completed != len(patrolPoints) {
+		t.Fatalf("重启后应能查到历史班次: %+v", resp.Shifts)
 	}
 }
 

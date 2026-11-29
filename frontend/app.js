@@ -25,6 +25,22 @@ function applyState(data) {
   renderAll();
 }
 
+async function loadShifts() {
+  try {
+    const data = await request("/api/patrol/shifts");
+    const el = document.getElementById("shifts");
+    if (!data.shifts || data.shifts.length === 0) {
+      el.innerHTML = '<p class="muted">暂无历史班次。</p>';
+      return;
+    }
+    el.innerHTML = data.shifts.map((shift, index) => `
+      <div class="shift-row">
+        <strong>第 ${index + 1} 次班次</strong>
+        <span>${shift.finishedAt} · ${shift.steps} 格 · 已记录 ${shift.completed}/${shift.total}${shift.openOrders > 0 ? ` · 未销项 ${shift.openOrders}` : " · 全部销项"}</span>
+      </div>`).join("");
+  } catch (_) { /* 历史班次加载失败不阻塞页面 */ }
+}
+
 async function loadAll() {
   try {
     const [map, state] = await Promise.all([request("/api/map"), request("/api/patrol/state")]);
@@ -35,6 +51,7 @@ async function loadAll() {
     document.getElementById("health").textContent = "后端：未连接（请先启动后端）";
     console.error(err);
   }
+  loadShifts();
 }
 
 function pixel(position) {
@@ -161,7 +178,7 @@ function drawTargets() {
     }
     drawPin(target, color, target.name, subtitle);
   });
-  drawPin(mapData.gate, COLORS.gate, "园区主门", "巡检入口");
+  drawPin(mapData.gate, COLORS.gate, "校园主门", "巡检入口");
 }
 
 // 巡检记录标记：到点记录时机器人顶部显示的轻量 2.5D 卡片。
@@ -333,6 +350,7 @@ document.querySelectorAll("#record-actions button[data-status]").forEach((button
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: button.dataset.status }),
       }));
+      if (patrol.phase === "巡检完成") loadShifts();
       startAnimation();
     } catch (err) {
       document.getElementById("message").textContent = err.message;
@@ -346,6 +364,7 @@ document.querySelectorAll("#recheck-actions button[data-recheck]").forEach((butt
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: button.dataset.recheck }),
       }));
+      if (patrol.phase === "巡检完成") loadShifts();
       startAnimation();
     } catch (err) {
       document.getElementById("message").textContent = err.message;
@@ -368,6 +387,7 @@ document.getElementById("workorders").addEventListener("click", async (event) =>
 document.getElementById("reset").addEventListener("click", async () => {
   if (timer !== null) { clearTimeout(timer); timer = null; }
   applyState(await request("/api/patrol/reset", { method: "POST" }));
+  loadShifts();
 });
 document.getElementById("stop").addEventListener("click", async () => {
   if (timer !== null) { clearTimeout(timer); timer = null; }

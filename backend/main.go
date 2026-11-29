@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const (
@@ -57,15 +58,15 @@ type mapResponse struct {
 	Start   cell             `json:"start"`
 }
 
-// 园区导览图上的巡检道路被抽象成隐藏网格；前端只显示导览图，不显示这些格子。
+// 校园导览图上的巡检道路被抽象成隐藏网格；前端只显示导览图，不显示这些格子。
 var roadCells = buildRoadCells()
 
 func buildRoadCells() map[cell]bool {
 	roads := make(map[cell]bool)
 	segments := [][2]cell{
-		{{X: 22, Y: 19}, {X: 22, Y: 18}}, // 唯一入口：园区主门
-		{{X: 22, Y: 18}, {X: 16, Y: 18}}, // 主门至园区环路
-		{{X: 16, Y: 18}, {X: 16, Y: 10}}, // 园区环路
+		{{X: 22, Y: 19}, {X: 22, Y: 18}}, // 唯一入口：校园主门
+		{{X: 22, Y: 18}, {X: 16, Y: 18}}, // 主门至校园环路
+		{{X: 16, Y: 18}, {X: 16, Y: 10}}, // 校园环路
 		{{X: 16, Y: 10}, {X: 8, Y: 10}},  // 中部横向道路
 		{{X: 8, Y: 10}, {X: 8, Y: 5}},    // 西侧纵向道路：沿楼群西侧，避开东侧楼群
 		{{X: 8, Y: 8}, {X: 6, Y: 8}},     // 楼群北侧道路
@@ -150,6 +151,59 @@ type patrolState struct {
 	Completed int            `json:"completed"`
 	Total     int            `json:"total"`
 	Route     []cell         `json:"route"`
+}
+
+// shiftArchive 已完成班次的落盘档案：台账是本产品宣称的核心价值，必须重启可查。
+type shiftArchive struct {
+	FinishedAt string         `json:"finishedAt"`
+	Steps      int            `json:"steps"`
+	Completed  int            `json:"completed"`
+	Total      int            `json:"total"`
+	OpenOrders int            `json:"openOrders"`
+	Points     []pointState   `json:"points"`
+	Records    []patrolRecord `json:"records"`
+	Orders     []workOrder    `json:"orders"`
+}
+
+func dataDirPath() string {
+	if dir := os.Getenv("PATROL_DATA_DIR"); dir != "" {
+		return dir
+	}
+	return "data"
+}
+
+// persistShift 将完成班次追加写入 shifts.json；写盘失败仅降级，不中断演示。
+func persistShift() {
+	dir := dataDirPath()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	path := filepath.Join(dir, "shifts.json")
+	shifts := []shiftArchive{}
+	if content, err := os.ReadFile(path); err == nil {
+		json.Unmarshal(content, &shifts)
+	}
+	shifts = append(shifts, shiftArchive{
+		FinishedAt: time.Now().Format("2006-01-02 15:04:05"),
+		Steps:      patrol.Steps,
+		Completed:  patrol.Completed,
+		Total:      patrol.Total,
+		OpenOrders: openOrderCount(),
+		Points:     patrol.Points,
+		Records:    patrol.Records,
+		Orders:     patrol.Orders,
+	})
+	if content, err := json.MarshalIndent(shifts, "", "  "); err == nil {
+		os.WriteFile(path, content, 0o644)
+	}
+}
+
+func shiftsHandler(w http.ResponseWriter, r *http.Request) {
+	shifts := []shiftArchive{}
+	if content, err := os.ReadFile(filepath.Join(dataDirPath(), "shifts.json")); err == nil {
+		json.Unmarshal(content, &shifts)
+	}
+	writeJSON(w, map[string]interface{}{"shifts": shifts})
 }
 
 var robot = initialRobot()
@@ -296,17 +350,18 @@ func openOrderCount() int {
 	return count
 }
 
-// finishPatrol 结束班次；若仍有未销项工单，在提示中如实说明。
+// finishPatrol 结束班次并归档；若仍有未销项工单，在提示中如实说明。
 func finishPatrol() {
 	patrol.Phase = "巡检完成"
 	if open := openOrderCount(); open > 0 {
-		patrol.Message = fmt.Sprintf("巡检台账已生成，尚有 %d 项工单未销项", open)
+		patrol.Message = fmt.Sprintf("巡检台账已生成并归档，尚有 %d 项工单未销项", open)
 	} else {
-		patrol.Message = "全部点位已记录，隐患全部销项，巡检台账已生成"
+		patrol.Message = "全部点位已记录，隐患全部销项，巡检台账已生成并归档"
 	}
 	robot.Status = "巡检完成"
 	route = []cell{}
 	syncRoute()
+	persistShift()
 }
 
 // advanceToNextGoal 弹出目标队列的下一个任务并规划路线；
@@ -333,7 +388,7 @@ func advanceToNextGoal() bool {
 	return true
 }
 
-// handleArrival 处理到达园区主门或目标任务点后的状态流转。
+// handleArrival 处理到达校园主门或目标任务点后的状态流转。
 func handleArrival() {
 	if stage == "toEntry" {
 		stage = "visit"
@@ -446,12 +501,12 @@ func startPatrolHandler(w http.ResponseWriter, r *http.Request) {
 		nextPoint = 0
 		goalQueue = []goalTask{{point: 0}, {point: 1}, {point: 2}}
 		robot.Status = "前往主门"
-		patrol.Message = "正在前往园区主门"
+		patrol.Message = "正在前往校园主门"
 		planRoute(gateCell)
 	case "已暂停":
 		patrol.Phase = "巡检中"
 		robot.Status = "巡检中"
-		patrol.Message = "继续园区巡查"
+		patrol.Message = "继续校园巡查"
 	}
 	writePatrolState(w)
 }
@@ -655,6 +710,7 @@ func main() {
 	http.HandleFunc("/api/patrol/order/resolve", resolveOrderHandler)
 	http.HandleFunc("/api/patrol/recheck", recheckHandler)
 	http.HandleFunc("/api/patrol/state", patrolStateHandler)
+	http.HandleFunc("/api/patrol/shifts", shiftsHandler)
 	http.HandleFunc("/api/patrol/reset", patrolResetHandler)
 
 	frontendDir := filepath.Join("..", "frontend")
